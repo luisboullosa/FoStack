@@ -64,7 +64,7 @@ namespace
 
     std::vector<std::wstring> collect_input_paths(const std::wstring& manifest)
     {
-        std::wregex arr_re(LR"json("inputs"\s*:\s*\[(.*?)\])json", std::regex::icase);
+        std::wregex arr_re(LR"json("inputs"\s*:\s*\[([\s\S]*?)\])json", std::regex::icase);
         std::wsmatch m;
         if (!std::regex_search(manifest, m, arr_re) || m.size() <= 1) return {};
 

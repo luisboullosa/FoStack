@@ -14,37 +14,84 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PSNativeCommandUseErrorActionPreference = $false
 $root     = Split-Path $PSScriptRoot -Parent
 $testOut  = "$root\tests\output"
 $runner   = "$root\tests\runner"
-$imageSets = Get-ChildItem "$root\tests\images" -Directory
+$imagesRoot = "$root\tests\images"
 
-if ($imageSets.Count -eq 0) { Write-Error "No image sets in tests\images\."; return }
+function Get-TestImages($path) {
+    Get-ChildItem $path -File | Where-Object { $_.Extension -in '.tif', '.tiff', '.dng', '.jpg', '.jpeg' }
+}
+
+function Get-ImageSets {
+    $sets = @()
+    $subdirs = Get-ChildItem $imagesRoot -Directory
+    foreach ($dir in $subdirs) {
+        $count = (Get-TestImages $dir.FullName).Count
+        if ($count -ge 2) {
+            $sets += [pscustomobject]@{ Name = $dir.Name; FullName = $dir.FullName; ImageCount = $count }
+        }
+    }
+
+    $rootCount = (Get-TestImages $imagesRoot).Count
+    if ($rootCount -ge 2) {
+        $sets = @([pscustomobject]@{ Name = "root"; FullName = $imagesRoot; ImageCount = $rootCount }) + $sets
+    }
+
+    return $sets
+}
+
+$imageSets = Get-ImageSets
+
+if ($imageSets.Count -eq 0) { Write-Error "No usable image sets in tests\images\. Add at least 2 images directly there or in a subfolder."; return }
 
 # Build runner
 Push-Location $runner
 dotnet build -c Release --nologo -v q 2>&1 | Out-Null
 Pop-Location
-$runnerExe = "$runner\bin\Release\net8.0\TestRunner.exe"
+$runnerBin = "$runner\bin\Release\net8.0-windows"
+$runnerExe = "$runnerBin\TestRunner.exe"
 
 # Stage DLL
 $dllSrc = "$root\artifacts\native-$($Backend.ToLower())\Release\FocusStacker.Native.dll"
 if (-not (Test-Path $dllSrc)) { Write-Error "$Backend DLL not built." ; return }
-Copy-Item $dllSrc "$runner\bin\Release\net8.0\" -Force
+Copy-Item $dllSrc "$runnerBin\" -Force
 
 if ($Backend -eq "CUVI") {
     $env:PATH = "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin;" + $env:PATH
-    Copy-Item "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin\cuvi64_202.dll" "$runner\bin\Release\net8.0\" -Force
+    Copy-Item "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin\cuvi64_202.dll" "$runnerBin\" -Force
 }
 
 New-Item -ItemType Directory -Path $testOut -Force | Out-Null
 $pass = 0; $fail = 0
 $hasMagick = $null -ne (Get-Command magick -ErrorAction SilentlyContinue)
 
+function Invoke-Runner {
+    param([string[]]$Arguments)
+
+    try {
+        $output = & $runnerExe @Arguments 2>&1 | ForEach-Object { "$_" }
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+    } catch {
+        return [pscustomobject]@{ ExitCode = 1; Output = @("$_") }
+    }
+}
+
+function Get-RunnerArgs {
+    param([string[]]$BaseArguments)
+
+    if ($Backend -eq "CUVI") {
+        return $BaseArguments + @("--max-dimension", "1000")
+    }
+
+    return $BaseArguments
+}
+
 Write-Host "`n=== Quality Tests ($Backend) ===" -ForegroundColor Yellow
 
 foreach ($set in $imageSets) {
-    $imageCount = (Get-ChildItem $set.FullName -Include *.tif,*.tiff,*.dng,*.jpg,*.jpeg -File).Count
+    $imageCount = $set.ImageCount
     if ($imageCount -lt 2) { continue }
 
     Write-Host "`n  Set: $($set.Name)" -ForegroundColor Cyan
@@ -52,10 +99,10 @@ foreach ($set in $imageSets) {
     # Produce TIFF output
     $outTif = "$testOut\quality_$($set.Name).tif"
     if (Test-Path $outTif) { Remove-Item $outTif }
-    $output = & $runnerExe smoke $set.FullName $outTif 2>&1
+    $result = Invoke-Runner (Get-RunnerArgs -BaseArguments @("smoke", $set.FullName, $outTif))
 
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "    Stack: FAIL — $output" -ForegroundColor Red
+    if ($result.ExitCode -ne 0) {
+        Write-Host "    Stack: FAIL — $($result.Output)" -ForegroundColor Red
         $fail++; continue
     }
 
@@ -77,14 +124,14 @@ foreach ($set in $imageSets) {
     # Produce JPEG output
     $outJpg = "$testOut\quality_$($set.Name).jpg"
     if (Test-Path $outJpg) { Remove-Item $outJpg }
-    $output = & $runnerExe smoke $set.FullName $outJpg 2>&1
+    $result = Invoke-Runner (Get-RunnerArgs -BaseArguments @("smoke", $set.FullName, $outJpg))
 
-    if ($LASTEXITCODE -eq 0 -and (Test-Path $outJpg)) {
+    if ($result.ExitCode -eq 0 -and (Test-Path $outJpg)) {
         $jpgKB = [math]::Round((Get-Item $outJpg).Length / 1KB)
         Write-Host "    JPEG:   OK (${jpgKB}KB)" -ForegroundColor Green
         $pass++
     } else {
-        Write-Host "    JPEG:   FAIL — $output" -ForegroundColor Red
+        Write-Host "    JPEG:   FAIL — $($result.Output)" -ForegroundColor Red
         $fail++
     }
 

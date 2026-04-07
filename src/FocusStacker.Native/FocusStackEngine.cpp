@@ -59,7 +59,7 @@ namespace
     // Collect all quoted strings inside the "inputs" array.
     std::vector<std::string> collect_inputs(const std::wstring& source)
     {
-        const std::wregex input_regex(LR"json("inputs"\s*:\s*\[(.*?)\])json", std::regex::icase);
+        const std::wregex input_regex(LR"json("inputs"\s*:\s*\[([\s\S]*?)\])json", std::regex::icase);
         std::wsmatch match;
         if (!std::regex_search(source, match, input_regex) || match.size() <= 1)
         {

@@ -1,6 +1,10 @@
+#nullable enable
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 
 // -----------------------------------------------------------------------
 //  P/Invoke declarations (same as NativeEngineService, standalone copy)
@@ -25,7 +29,7 @@ static extern int FsBenchmarkRun(string manifestPath, StringBuilder errorBuffer,
 if (args.Length < 1)
 {
     Console.Error.WriteLine("Usage: TestRunner <command> [args...]");
-    Console.Error.WriteLine("Commands: version | estimate | smoke <inputDir> <output> | benchmark <inputDir> <output> [--align]");
+    Console.Error.WriteLine("Commands: version | estimate | smoke <inputDir> <output> [--align] [--max-dimension <px>] | benchmark <inputDir> <output> [--align] [--max-dimension <px>]");
     return 1;
 }
 
@@ -75,7 +79,7 @@ static int RunEstimate()
 static int RunSmoke(string[] args)
 {
     if (args.Length < 3) return Error("Usage: smoke <inputDir> <outputPath>");
-    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"));
+    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"), GetMaxDimension(args));
     var errBuf = new StringBuilder(1024);
     int rc = FsRunFocusStack(manifest, errBuf, errBuf.Capacity);
     cleanup();
@@ -97,7 +101,7 @@ static int RunSmoke(string[] args)
 static int RunBenchmark(string[] args)
 {
     if (args.Length < 3) return Error("Usage: benchmark <inputDir> <outputPath> [--align]");
-    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"));
+    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"), GetMaxDimension(args));
     var errBuf = new StringBuilder(1024);
     int rc = FsBenchmarkRun(manifest, errBuf, errBuf.Capacity, out double ms);
     cleanup();
@@ -122,7 +126,27 @@ static int RunBenchmark(string[] args)
 
 static int Error(string msg) { Console.Error.WriteLine($"FAIL  {msg}"); return 1; }
 
-static (string manifestPath, Action cleanup) WriteManifest(string inputDir, string outputPath, bool align)
+static int? GetMaxDimension(string[] args)
+{
+    for (var index = 0; index < args.Length - 1; index++)
+    {
+        if (!args[index].Equals("--max-dimension", StringComparison.OrdinalIgnoreCase))
+        {
+            continue;
+        }
+
+        if (!int.TryParse(args[index + 1], out var value) || value <= 0)
+        {
+            throw new InvalidOperationException("--max-dimension must be followed by a positive integer.");
+        }
+
+        return value;
+    }
+
+    return null;
+}
+
+static (string manifestPath, Action cleanup) WriteManifest(string inputDir, string outputPath, bool align, int? maxDimension)
 {
     var images = Directory.GetFiles(inputDir)
         .Where(f => new[] { ".tif", ".tiff", ".dng", ".jpg", ".jpeg" }
@@ -132,6 +156,12 @@ static (string manifestPath, Action cleanup) WriteManifest(string inputDir, stri
 
     if (images.Count < 2)
         throw new InvalidOperationException($"Need ≥2 images in {inputDir}, found {images.Count}");
+
+    string? resizedInputDirectory = null;
+    if (maxDimension is int maxDimensionValue)
+    {
+        (images, resizedInputDirectory) = PrepareInputs(images, maxDimensionValue);
+    }
 
     var ext = Path.GetExtension(outputPath).ToLowerInvariant();
     var manifest = new
@@ -145,7 +175,77 @@ static (string manifestPath, Action cleanup) WriteManifest(string inputDir, stri
 
     var path = Path.Combine(Path.GetTempPath(), $"fostack-test-{Guid.NewGuid():N}.json");
     File.WriteAllText(path, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
-    return (path, () => { try { File.Delete(path); } catch { } });
+    return (path, () =>
+    {
+        try { File.Delete(path); } catch { }
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(resizedInputDirectory) && Directory.Exists(resizedInputDirectory))
+            {
+                Directory.Delete(resizedInputDirectory, true);
+            }
+        }
+        catch { }
+    });
+}
+
+static (List<string> images, string? tempDirectory) PrepareInputs(List<string> images, int maxDimension)
+{
+    string? tempDirectory = null;
+    var preparedImages = new List<string>(images.Count);
+
+    foreach (var image in images)
+    {
+        var dimensions = ReadDimensions(image);
+        if (Math.Max(dimensions.width, dimensions.height) <= maxDimension)
+        {
+            preparedImages.Add(image);
+            continue;
+        }
+
+        tempDirectory ??= Path.Combine(Path.GetTempPath(), $"fostack-test-inputs-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDirectory);
+
+        var targetName = Path.GetFileNameWithoutExtension(image) + ".tif";
+        var targetPath = Path.Combine(tempDirectory, targetName);
+        ResizeToTiff(image, targetPath, maxDimension);
+        preparedImages.Add(targetPath);
+    }
+
+    return (preparedImages, tempDirectory);
+}
+
+static (int width, int height) ReadDimensions(string path)
+{
+    using var stream = File.OpenRead(path);
+    var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+    var frame = decoder.Frames[0];
+    return (frame.PixelWidth, frame.PixelHeight);
+}
+
+static void ResizeToTiff(string sourcePath, string targetPath, int maxDimension)
+{
+    using var input = File.OpenRead(sourcePath);
+    var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+    var frame = decoder.Frames[0];
+
+    var scale = Math.Min(1.0, maxDimension / (double)Math.Max(frame.PixelWidth, frame.PixelHeight));
+    BitmapSource output = frame;
+    if (scale < 1.0)
+    {
+        var transformed = new TransformedBitmap(frame, new System.Windows.Media.ScaleTransform(scale, scale));
+        transformed.Freeze();
+        output = transformed;
+    }
+
+    var encoder = new TiffBitmapEncoder
+    {
+        Compression = TiffCompressOption.None
+    };
+    encoder.Frames.Add(BitmapFrame.Create(output));
+
+    using var outputStream = File.Create(targetPath);
+    encoder.Save(outputStream);
 }
 
 // -----------------------------------------------------------------------

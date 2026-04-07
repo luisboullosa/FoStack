@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 using FocusStacker.Core;
 
 namespace FocusStacker.App.Services;
@@ -12,6 +13,7 @@ public sealed class NativeEngineService
     private const string NativeLibraryName = "FocusStacker.Native.dll";
     private const string CuviPathVariable = "CUVI_PATH";
     private const string CuviBinSubdirectory = @"D:\Development\Tools\cuvi\2.0.2.windows.x64\bin";
+    private const int CuviMaxInputDimension = 1000;
 
     public RuntimeEstimate EstimateRuntime(FocusStackJob job)
     {
@@ -86,6 +88,17 @@ public sealed class NativeEngineService
     {
         EnsureCuviOnPath();
 
+        if (!File.Exists(GetNativeEnginePath()))
+        {
+            await Task.Delay(350, cancellationToken);
+            return new EngineInvocationResult
+            {
+                Succeeded = false,
+                FinalStage = ProcessingStage.Failed,
+                Message = "Native engine DLL not found. Build src/FocusStacker.Native and place the resulting FocusStacker.Native.dll next to the app before running a merge.",
+            };
+        }
+
         progress.Report(new EngineProgressInfo
         {
             Stage = ProcessingStage.Validating,
@@ -95,28 +108,22 @@ public sealed class NativeEngineService
 
         await Task.Delay(250, cancellationToken);
 
+        var preparedJob = await PrepareJobForNativeProcessingAsync(job, cancellationToken);
+        var preparationMessage = preparedJob.ResizedImageCount > 0
+            ? $"Prepared manifest for native processing and resized {preparedJob.ResizedImageCount} oversized input(s) for CUVI compatibility."
+            : "Prepared manifest for native processing.";
+
         progress.Report(new EngineProgressInfo
         {
             Stage = ProcessingStage.Loading,
             PercentComplete = 20,
-            Message = "Prepared manifest for native processing.",
+            Message = preparationMessage,
         });
 
-        var manifestPath = await WriteManifestAsync(job, cancellationToken);
+        var manifestPath = await WriteManifestAsync(preparedJob.Job, cancellationToken);
 
         try
         {
-            if (!File.Exists(GetNativeEnginePath()))
-            {
-                await Task.Delay(350, cancellationToken);
-                return new EngineInvocationResult
-                {
-                    Succeeded = false,
-                    FinalStage = ProcessingStage.Failed,
-                    Message = "Native engine DLL not found. Build src/FocusStacker.Native and place the resulting FocusStacker.Native.dll next to the app before running a merge.",
-                };
-            }
-
             if (job.AlignBeforeStack)
             {
                 progress.Report(new EngineProgressInfo
@@ -195,7 +202,62 @@ public sealed class NativeEngineService
         finally
         {
             TryDelete(manifestPath);
+            TryDeleteDirectory(preparedJob.TempInputDirectory);
         }
+    }
+
+    private static async Task<PreparedJob> PrepareJobForNativeProcessingAsync(FocusStackJob job, CancellationToken cancellationToken)
+    {
+        if (!IsCuviBackend())
+        {
+            return new PreparedJob(job, null, 0);
+        }
+
+        return await Task.Run(() => PrepareCuviJob(job, cancellationToken), cancellationToken);
+    }
+
+    private static PreparedJob PrepareCuviJob(FocusStackJob job, CancellationToken cancellationToken)
+    {
+        string? tempInputDirectory = null;
+        var preparedInputs = new List<string>(job.InputPaths.Count);
+        var resizedImageCount = 0;
+
+        for (var index = 0; index < job.InputPaths.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var inputPath = job.InputPaths[index];
+            var (width, height) = ReadImageDimensions(inputPath);
+            if (Math.Max(width, height) <= CuviMaxInputDimension)
+            {
+                preparedInputs.Add(inputPath);
+                continue;
+            }
+
+            tempInputDirectory ??= Path.Combine(Path.GetTempPath(), $"fostack-cuvi-inputs-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempInputDirectory);
+
+            var targetPath = Path.Combine(tempInputDirectory, $"{index:D4}_{Path.GetFileNameWithoutExtension(inputPath)}.tif");
+            ResizeImageToTiff(inputPath, targetPath, CuviMaxInputDimension);
+            preparedInputs.Add(targetPath);
+            resizedImageCount++;
+        }
+
+        if (resizedImageCount == 0)
+        {
+            return new PreparedJob(job, tempInputDirectory, 0);
+        }
+
+        var preparedJob = new FocusStackJob
+        {
+            InputPaths = preparedInputs,
+            OutputPath = job.OutputPath,
+            OutputFormat = job.OutputFormat,
+            AlignBeforeStack = job.AlignBeforeStack,
+            TotalInputBytes = preparedInputs.Sum(path => new FileInfo(path).Length),
+        };
+
+        return new PreparedJob(preparedJob, tempInputDirectory, resizedImageCount);
     }
 
     private static RuntimeEstimate CreateManagedFallbackEstimate(FocusStackJob job, double averageMegapixels)
@@ -292,6 +354,45 @@ public sealed class NativeEngineService
         }
     }
 
+    private static bool IsCuviBackend()
+    {
+        var version = TryGetNativeVersion();
+        return version is not null && version.Contains("CUVI", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static (int Width, int Height) ReadImageDimensions(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        var frame = decoder.Frames[0];
+        return (frame.PixelWidth, frame.PixelHeight);
+    }
+
+    private static void ResizeImageToTiff(string sourcePath, string targetPath, int maxDimension)
+    {
+        using var input = File.OpenRead(sourcePath);
+        var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        var frame = decoder.Frames[0];
+
+        var scale = Math.Min(1.0, maxDimension / (double)Math.Max(frame.PixelWidth, frame.PixelHeight));
+        BitmapSource output = frame;
+        if (scale < 1.0)
+        {
+            var transformed = new TransformedBitmap(frame, new System.Windows.Media.ScaleTransform(scale, scale));
+            transformed.Freeze();
+            output = transformed;
+        }
+
+        var encoder = new TiffBitmapEncoder
+        {
+            Compression = TiffCompressOption.None,
+        };
+        encoder.Frames.Add(BitmapFrame.Create(output));
+
+        using var outputStream = File.Create(targetPath);
+        encoder.Save(outputStream);
+    }
+
     private static void TryDelete(string path)
     {
         try
@@ -299,6 +400,25 @@ public sealed class NativeEngineService
             if (File.Exists(path))
             {
                 File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static void TryDeleteDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, true);
             }
         }
         catch (IOException)
@@ -329,4 +449,6 @@ public sealed class NativeEngineService
         public int EstimatedSeconds;
         public int ConfidencePercent;
     }
+
+    private sealed record PreparedJob(FocusStackJob Job, string? TempInputDirectory, int ResizedImageCount);
 }

@@ -7,26 +7,76 @@
     Image sets live under tests\images\<setname>\*.
 #>
 $ErrorActionPreference = "Stop"
+$PSNativeCommandUseErrorActionPreference = $false
 $root     = Split-Path $PSScriptRoot -Parent
 $testOut  = "$root\tests\output"
 $runner   = "$root\tests\runner"
-$imageSets = Get-ChildItem "$root\tests\images" -Directory
+$imagesRoot = "$root\tests\images"
 
-if ($imageSets.Count -eq 0) { Write-Error "No image sets in tests\images\."; return }
+function Get-TestImages($path) {
+    Get-ChildItem $path -File | Where-Object { $_.Extension -in '.tif', '.tiff', '.dng', '.jpg', '.jpeg' }
+}
+
+function Get-ImageSets {
+    $sets = @()
+    $subdirs = Get-ChildItem $imagesRoot -Directory
+    foreach ($dir in $subdirs) {
+        $count = (Get-TestImages $dir.FullName).Count
+        if ($count -ge 2) {
+            $sets += [pscustomobject]@{ Name = $dir.Name; FullName = $dir.FullName; ImageCount = $count }
+        }
+    }
+
+    $rootCount = (Get-TestImages $imagesRoot).Count
+    if ($rootCount -ge 2) {
+        $sets = @([pscustomobject]@{ Name = "root"; FullName = $imagesRoot; ImageCount = $rootCount }) + $sets
+    }
+
+    return $sets
+}
+
+$imageSets = Get-ImageSets
+
+if ($imageSets.Count -eq 0) { Write-Error "No usable image sets in tests\images\. Add at least 2 images directly there or in a subfolder."; return }
 
 # Build runner
 Push-Location $runner
 dotnet build -c Release --nologo -v q 2>&1 | Out-Null
 Pop-Location
-$runnerExe = "$runner\bin\Release\net8.0\TestRunner.exe"
+$runnerBin = "$runner\bin\Release\net8.0-windows"
+$runnerExe = "$runnerBin\TestRunner.exe"
 
 New-Item -ItemType Directory -Path $testOut -Force | Out-Null
+
+function Invoke-Runner {
+    param([string[]]$Arguments)
+
+    try {
+        $output = & $runnerExe @Arguments 2>&1 | ForEach-Object { "$_" }
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+    } catch {
+        return [pscustomobject]@{ ExitCode = 1; Output = @("$_") }
+    }
+}
+
+function Get-RunnerArgs {
+    param(
+        [string]$BackendName,
+        [string[]]$BaseArguments
+    )
+
+    if ($BackendName -eq "CUVI") {
+        return $BaseArguments + @("--max-dimension", "1000")
+    }
+
+    return $BaseArguments
+}
 
 $backends = @("CUVI","CUSTOM")
 $results  = @()
 
 foreach ($set in $imageSets) {
-    $imageCount = (Get-ChildItem $set.FullName -Include *.tif,*.tiff,*.dng,*.jpg,*.jpeg -File).Count
+    $imageCount = $set.ImageCount
     if ($imageCount -lt 2) { continue }
 
     $row = [ordered]@{ Set = $set.Name; Images = $imageCount }
@@ -38,20 +88,21 @@ foreach ($set in $imageSets) {
             $row["${be}_size"] = "-"
             continue
         }
-        Copy-Item $dllSrc "$runner\bin\Release\net8.0\" -Force
+        Copy-Item $dllSrc "$runnerBin\" -Force
 
         if ($be -eq "CUVI") {
             $env:PATH = "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin;" + $env:PATH
             Copy-Item "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin\cuvi64_202.dll" `
-                "$runner\bin\Release\net8.0\" -Force
+                "$runnerBin\" -Force
         }
 
         $outFile = "$testOut\compare_${be}_$($set.Name).tif"
         if (Test-Path $outFile) { Remove-Item $outFile }
 
-        $output = & $runnerExe benchmark $set.FullName $outFile 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            $ms = ($output | Select-String -Pattern "Elapsed:\s*([\d.]+)").Matches[0].Groups[1].Value
+        $result = Invoke-Runner (Get-RunnerArgs -BackendName $be -BaseArguments @("benchmark", $set.FullName, $outFile))
+        if ($result.ExitCode -eq 0) {
+            $match = ($result.Output | Select-String -Pattern "elapsed=([\d.]+)ms").Matches | Select-Object -First 1
+            $ms = if ($match) { $match.Groups[1].Value } else { "?" }
             $sizeKB = if (Test-Path $outFile) { [math]::Round((Get-Item $outFile).Length / 1KB) } else { 0 }
             $row["${be}_ms"]   = "$ms ms"
             $row["${be}_size"] = "${sizeKB} KB"

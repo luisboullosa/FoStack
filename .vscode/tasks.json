@@ -94,7 +94,36 @@
 			"command": "powershell",
 			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Compare.ps1"],
 			"problemMatcher": [],
-			"group": "test"
+			"group": "test",
+			"dependsOn": ["Build FoStack (CUVI backend)", "Build FoStack (Custom backend)"]
+		},
+		{
+			"label": "Launch FoStack (Custom backend)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"& { $exe = Resolve-Path \".\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\FocusStacker.App.exe\"; Start-Process -FilePath $exe }"
+			],
+			"problemMatcher": [],
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Launch FoStack (CUVI backend)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"& { $exe = Resolve-Path \".\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\FocusStacker.App.exe\"; Start-Process -FilePath $exe }"
+			],
+			"problemMatcher": [],
+			"dependsOn": "Build FoStack (CUVI backend)"
 		}
 	]
 }
