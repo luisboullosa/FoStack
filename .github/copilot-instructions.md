@@ -1,0 +1,16 @@
+- [x] Verify that the copilot-instructions.md file in the .github directory is created.
+- [x] Clarify Project Requirements
+- [x] Scaffold the Project
+- [x] Customize the Project
+- [x] Install Required Extensions
+- [x] Compile the Project
+- [x] Create and Run Task
+- [ ] Launch the Project
+- [x] Ensure Documentation is Complete
+
+- Current stack: C# WPF UI on .NET 8, shared .NET contracts, and a native C++ DLL stub for later CUVI integration.
+- Current v1 policy: TIFF and DNG are first-class inputs, NEF is handled through Lightroom pre-conversion.
+- Current output path: 16-bit TIFF or JPG selected in the UI.
+- Extensions: none required beyond the installed local toolchain.
+- Verified build flow: `dotnet build .\FocusStacker.sln`, `cmake -S .\src\FocusStacker.Native -B .\artifacts\native`, `cmake --build .\artifacts\native --config Release`, then stage `FocusStacker.Native.dll` next to the WPF output.
+- Immediate next step: launch the WPF app on request, then replace the native stub with real CUVI calls.

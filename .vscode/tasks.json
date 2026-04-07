@@ -1,0 +1,20 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Build FoStack",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"dotnet build .\\FocusStacker.sln; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake -S .\\src\\FocusStacker.Native -B .\\artifacts\\native; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build .\\artifacts\\native --config Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Copy-Item .\\artifacts\\native\\Release\\FocusStacker.Native.dll .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force; Copy-Item 'D:\\Development\\Tools\\cuvi\\2.0.2.windows.x64\\bin\\cuvi64_202.dll' .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

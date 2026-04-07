@@ -1,0 +1,40 @@
+#pragma once
+
+#ifdef _WIN32
+#define FS_EXPORT __declspec(dllexport)
+#else
+#define FS_EXPORT
+#endif
+
+extern "C"
+{
+    struct FsEstimateRequest
+    {
+        int imageCount;
+        int alignImages;
+        int averageMegapixelsTimes100;
+    };
+
+    struct FsEstimateResult
+    {
+        int estimatedSeconds;
+        int confidencePercent;
+    };
+
+    enum FsResultCode
+    {
+        FsResultSuccess = 0,
+        FsResultInvalidArgument = 1,
+        FsResultNotImplemented = 2,
+        FsResultGpuNotAvailable = 3,
+        FsResultImageLoadFailed = 4,
+        FsResultAlignmentFailed = 5,
+        FsResultStackFailed = 6,
+        FsResultExportFailed = 7,
+        FsResultTrialLimitExceeded = 8,
+    };
+
+    FS_EXPORT int FsEstimateRuntime(const FsEstimateRequest* request, FsEstimateResult* result);
+    FS_EXPORT int FsGetVersion(wchar_t* buffer, int bufferChars);
+    FS_EXPORT int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int errorBufferChars);
+}

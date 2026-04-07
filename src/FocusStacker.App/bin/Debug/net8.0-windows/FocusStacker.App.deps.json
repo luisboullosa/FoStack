@@ -1,0 +1,39 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "FocusStacker.App/1.0.0": {
+        "dependencies": {
+          "FocusStacker.Core": "1.0.0"
+        },
+        "runtime": {
+          "FocusStacker.App.dll": {}
+        }
+      },
+      "FocusStacker.Core/1.0.0": {
+        "runtime": {
+          "FocusStacker.Core.dll": {
+            "assemblyVersion": "1.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "FocusStacker.App/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "FocusStacker.Core/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

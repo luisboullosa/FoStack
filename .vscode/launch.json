@@ -1,0 +1,15 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Launch FoStack WPF",
+			"type": "coreclr",
+			"request": "launch",
+			"preLaunchTask": "Build FoStack",
+			"program": "${workspaceFolder}/src/FocusStacker.App/bin/Debug/net8.0-windows/FocusStacker.App.exe",
+			"cwd": "${workspaceFolder}",
+			"stopAtEntry": false,
+			"console": "internalConsole"
+		}
+	]
+}
