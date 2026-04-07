@@ -1,3 +1,0 @@
-D:/Development/FoStack/artifacts/native/CMakeFiles/FocusStacker.Native.dir
-D:/Development/FoStack/artifacts/native/CMakeFiles/ALL_BUILD.dir
-D:/Development/FoStack/artifacts/native/CMakeFiles/ZERO_CHECK.dir

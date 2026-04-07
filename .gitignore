@@ -1,0 +1,24 @@
+# Build outputs
+artifacts/
+bin/
+obj/
+*.dll
+*.pdb
+*.exe
+*.obj
+*.lib
+*.exp
+*.ilk
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# CMake generated
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.vcxproj
+*.vcxproj.filters
+*.sln.DotSettings.user
