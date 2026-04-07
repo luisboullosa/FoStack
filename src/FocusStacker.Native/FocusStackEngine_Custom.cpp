@@ -1,0 +1,392 @@
+#include "FocusStackEngine.h"
+#include "ImageIO.h"
+#include "GpuPipeline.h"
+
+#include <algorithm>
+#include <cwchar>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <string>
+#include <vector>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <Windows.h>
+
+#include <cuda_runtime.h>
+
+namespace
+{
+    // -----------------------------------------------------------------------
+    //  Helpers (shared with CUVI backend — same manifest format)
+    // -----------------------------------------------------------------------
+
+    void copy_message(const std::wstring& message, wchar_t* buffer, int buffer_chars)
+    {
+        if (!buffer || buffer_chars <= 0) return;
+        int len = std::min(static_cast<int>(message.size()), buffer_chars - 1);
+        std::wmemcpy(buffer, message.c_str(), len);
+        buffer[len] = L'\0';
+    }
+
+    std::wstring read_file_text(const wchar_t* path)
+    {
+        std::wifstream stream{ std::filesystem::path(path) };
+        stream.imbue(std::locale(".UTF-8"));
+        return { std::istreambuf_iterator<wchar_t>(stream), {} };
+    }
+
+    std::wstring extract_value(const std::wstring& src, const std::wregex& expr)
+    {
+        std::wsmatch m;
+        if (std::regex_search(src, m, expr) && m.size() > 1) return m[1].str();
+        return {};
+    }
+
+    std::string to_narrow(const std::wstring& wide)
+    {
+        if (wide.empty()) return {};
+        int n = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+        std::string s(n, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), s.data(), n, nullptr, nullptr);
+        return s;
+    }
+
+    std::wstring to_wide(const std::string& narrow)
+    {
+        if (narrow.empty()) return {};
+        int n = MultiByteToWideChar(CP_UTF8, 0, narrow.c_str(), static_cast<int>(narrow.size()), nullptr, 0);
+        std::wstring w(n, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, narrow.c_str(), static_cast<int>(narrow.size()), w.data(), n);
+        return w;
+    }
+
+    std::vector<std::wstring> collect_input_paths(const std::wstring& manifest)
+    {
+        std::wregex arr_re(LR"json("inputs"\s*:\s*\[(.*?)\])json", std::regex::icase);
+        std::wsmatch m;
+        if (!std::regex_search(manifest, m, arr_re) || m.size() <= 1) return {};
+
+        auto block = m[1].str();
+        std::wregex path_re(LR"json("([^"]+)")json");
+        std::vector<std::wstring> paths;
+        for (auto it = std::wsregex_iterator(block.begin(), block.end(), path_re);
+             it != std::wsregex_iterator(); ++it)
+        {
+            paths.push_back((*it)[1].str());
+        }
+        return paths;
+    }
+
+    // -----------------------------------------------------------------------
+    //  Laplacian pyramid helpers
+    // -----------------------------------------------------------------------
+
+    int computeNumLevels(int w, int h)
+    {
+        int minDim = std::min(w, h);
+        int levels = 0;
+        while (minDim > 32) { minDim /= 2; ++levels; }
+        return std::max(levels, 1);
+    }
+
+    // Build the Gaussian pyramid for a single image.
+    // gaussian[0] = original, gaussian[l] = blur + downsample of [l-1].
+    bool buildGaussianPyramid(const GpuLevel& original, std::vector<GpuLevel>& gaussian, int numLevels)
+    {
+        gaussian.resize(numLevels + 1);
+
+        // Level 0 = copy of input
+        if (!gpuAllocLevel(gaussian[0], original.width, original.height)) return false;
+        cudaMemcpy(gaussian[0].d_data, original.d_data, original.totalBytes(), cudaMemcpyDeviceToDevice);
+
+        for (int l = 1; l <= numLevels; ++l)
+        {
+            GpuLevel blurred;
+            if (!gpuGaussianBlur(gaussian[l - 1], blurred)) return false;
+            if (!gpuDownsample2x(blurred, gaussian[l]))     return false;
+            blurred.free();
+        }
+        return true;
+    }
+
+    // Build the Laplacian pyramid from a Gaussian pyramid.
+    // laplacian[l] = gaussian[l] - upsample(gaussian[l+1])  for l < L
+    // laplacian[L] = gaussian[L]
+    bool buildLaplacianPyramid(std::vector<GpuLevel>& gaussian, std::vector<GpuLevel>& laplacian, int numLevels)
+    {
+        laplacian.resize(numLevels + 1);
+
+        // Coarsest level
+        laplacian[numLevels] = gaussian[numLevels];
+        gaussian[numLevels].d_data = nullptr;  // Transfer ownership
+
+        for (int l = numLevels - 1; l >= 0; --l)
+        {
+            GpuLevel upsampled;
+            if (!gpuUpsample2x(gaussian[l + 1].d_data ? gaussian[l + 1] : laplacian[l + 1],
+                               upsampled, gaussian[l].width, gaussian[l].height))
+                return false;
+            if (!gpuSubtract(gaussian[l], upsampled, laplacian[l]))
+                return false;
+            upsampled.free();
+            gaussian[l].free();
+        }
+        return true;
+    }
+
+    // Reconstruct image from Laplacian pyramid.
+    bool reconstructFromPyramid(std::vector<GpuLevel>& laplacian, int numLevels, GpuLevel& result)
+    {
+        // Start from coarsest
+        result = laplacian[numLevels];
+        laplacian[numLevels].d_data = nullptr;
+
+        for (int l = numLevels - 1; l >= 0; --l)
+        {
+            GpuLevel upsampled;
+            if (!gpuUpsample2x(result, upsampled, laplacian[l].width, laplacian[l].height))
+                return false;
+            result.free();
+            if (!gpuAdd(upsampled, laplacian[l], result))
+                return false;
+            upsampled.free();
+            laplacian[l].free();
+        }
+        return true;
+    }
+}
+
+// ===========================================================================
+//  Exported C API — same signatures as the CUVI backend
+// ===========================================================================
+
+int FsEstimateRuntime(const FsEstimateRequest* request, FsEstimateResult* result)
+{
+    if (!request || !result || request->imageCount <= 0)
+        return FsResultInvalidArgument;
+
+    double mp    = std::max(request->averageMegapixelsTimes100, 1200) / 100.0;
+    double secs  = 4.0 + (request->imageCount * mp * 0.10);
+    if (request->alignImages) secs *= 1.5;
+
+    result->estimatedSeconds  = static_cast<int>(secs);
+    result->confidencePercent = 60;
+    return FsResultSuccess;
+}
+
+int FsGetVersion(wchar_t* buffer, int bufferChars)
+{
+    copy_message(L"FocusStacker.Native 1.0.0 (Custom: NPP + CUDA)", buffer, bufferChars);
+    return FsResultSuccess;
+}
+
+int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int errorBufferChars)
+{
+    if (!manifestPath)
+    {
+        copy_message(L"Manifest path was not provided.", errorBuffer, errorBufferChars);
+        return FsResultInvalidArgument;
+    }
+
+    // --- Parse manifest ----------------------------------------------------
+    auto manifest = read_file_text(manifestPath);
+    if (manifest.empty())
+    {
+        copy_message(L"Could not read the stack manifest.", errorBuffer, errorBufferChars);
+        return FsResultInvalidArgument;
+    }
+
+    auto output_wide  = extract_value(manifest, std::wregex(LR"json("output"\s*:\s*"([^"]+)")json", std::regex::icase));
+    auto output_fmt   = extract_value(manifest, std::wregex(LR"json("outputFormat"\s*:\s*"([^"]+)")json", std::regex::icase));
+    auto align_flag   = extract_value(manifest, std::wregex(LR"json("alignBeforeStack"\s*:\s*(true|false))json", std::regex::icase));
+    auto input_paths  = collect_input_paths(manifest);
+
+    if (input_paths.size() < 2)
+    {
+        copy_message(L"At least two input images are required.", errorBuffer, errorBufferChars);
+        return FsResultInvalidArgument;
+    }
+    if (output_wide.empty())
+    {
+        copy_message(L"No output path in manifest.", errorBuffer, errorBufferChars);
+        return FsResultInvalidArgument;
+    }
+
+    bool wants_jpg = (output_fmt == L"Jpg");
+
+    // --- GPU check ---------------------------------------------------------
+    int deviceCount = 0;
+    cudaGetDeviceCount(&deviceCount);
+    if (deviceCount <= 0)
+    {
+        copy_message(L"No CUDA GPU detected.", errorBuffer, errorBufferChars);
+        return FsResultGpuNotAvailable;
+    }
+    cudaSetDevice(0);
+
+    // --- Load all images via WIC and upload to GPU -------------------------
+    int n = static_cast<int>(input_paths.size());
+    std::vector<GpuLevel> gpuImages(n);
+    int refW = 0, refH = 0;
+
+    for (int i = 0; i < n; ++i)
+    {
+        HostImage host;
+        std::wstring loadErr;
+        if (!LoadImageWic(input_paths[i].c_str(), host, loadErr))
+        {
+            copy_message(L"Failed to load image " + std::to_wstring(i + 1) + L": " + loadErr,
+                         errorBuffer, errorBufferChars);
+            for (int j = 0; j < i; ++j) gpuImages[j].free();
+            return FsResultImageLoadFailed;
+        }
+
+        if (!gpuUploadU16(reinterpret_cast<const uint16_t*>(host.data.data()),
+                          host.stride, host.width, host.height, gpuImages[i]))
+        {
+            copy_message(L"GPU upload failed for image " + std::to_wstring(i + 1) + L".",
+                         errorBuffer, errorBufferChars);
+            for (int j = 0; j <= i; ++j) gpuImages[j].free();
+            return FsResultImageLoadFailed;
+        }
+
+        if (i == 0) { refW = host.width; refH = host.height; }
+    }
+
+    // --- Resize mismatched images to reference dimensions ------------------
+    for (int i = 1; i < n; ++i)
+    {
+        if (gpuImages[i].width != refW || gpuImages[i].height != refH)
+        {
+            GpuLevel resized;
+            if (!gpuAllocLevel(resized, refW, refH) || !gpuResize(gpuImages[i], resized))
+            {
+                copy_message(L"Resize failed for image " + std::to_wstring(i + 1) + L".",
+                             errorBuffer, errorBufferChars);
+                for (auto& g : gpuImages) g.free();
+                return FsResultImageLoadFailed;
+            }
+            gpuImages[i].free();
+            gpuImages[i] = resized;
+        }
+    }
+
+    // --- Laplacian pyramid focus stacking ----------------------------------
+    int numLevels = computeNumLevels(refW, refH);
+    const int kEnergyRadius = 5;  // Window radius for focus energy
+    size_t planePixels = static_cast<size_t>(refW) * refH;
+
+    // Process first image: build its pyramid and use as initial "best".
+    std::vector<GpuLevel> gaussian, laplacian;
+    if (!buildGaussianPyramid(gpuImages[0], gaussian, numLevels))
+    {
+        copy_message(L"Failed to build Gaussian pyramid for image 1.", errorBuffer, errorBufferChars);
+        for (auto& g : gpuImages) g.free();
+        return FsResultStackFailed;
+    }
+    gpuImages[0].free();
+
+    if (!buildLaplacianPyramid(gaussian, laplacian, numLevels))
+    {
+        copy_message(L"Failed to build Laplacian pyramid for image 1.", errorBuffer, errorBufferChars);
+        for (auto& g : gpuImages) g.free();
+        return FsResultStackFailed;
+    }
+
+    // bestLaplacian and bestEnergy hold the running best across images.
+    std::vector<GpuLevel> bestLaplacian(numLevels + 1);
+    std::vector<float*>   bestEnergy(numLevels + 1, nullptr);
+
+    for (int l = 0; l <= numLevels; ++l)
+    {
+        bestLaplacian[l] = laplacian[l];
+        laplacian[l].d_data = nullptr;
+
+        size_t levelPixels = static_cast<size_t>(bestLaplacian[l].width) * bestLaplacian[l].height;
+        cudaMalloc(&bestEnergy[l], levelPixels * sizeof(float));
+
+        if (!gpuComputeFocusEnergy(bestLaplacian[l], bestEnergy[l], kEnergyRadius))
+        {
+            copy_message(L"Failed computing focus energy for image 1.", errorBuffer, errorBufferChars);
+            for (auto& g : gpuImages) g.free();
+            for (auto& b : bestLaplacian) b.free();
+            for (auto& e : bestEnergy) { if (e) cudaFree(e); }
+            return FsResultStackFailed;
+        }
+    }
+
+    // Process remaining images: build pyramid, compare, fuse.
+    for (int i = 1; i < n; ++i)
+    {
+        std::vector<GpuLevel> gPyr, lPyr;
+        if (!buildGaussianPyramid(gpuImages[i], gPyr, numLevels) ||
+            !buildLaplacianPyramid(gPyr, lPyr, numLevels))
+        {
+            copy_message(L"Pyramid failed for image " + std::to_wstring(i + 1) + L".",
+                         errorBuffer, errorBufferChars);
+            for (auto& g : gpuImages) g.free();
+            for (auto& b : bestLaplacian) b.free();
+            for (auto& e : bestEnergy) { if (e) cudaFree(e); }
+            return FsResultStackFailed;
+        }
+        gpuImages[i].free();
+
+        for (int l = 0; l <= numLevels; ++l)
+        {
+            size_t levelPixels = static_cast<size_t>(lPyr[l].width) * lPyr[l].height;
+            float* candEnergy = nullptr;
+            cudaMalloc(&candEnergy, levelPixels * sizeof(float));
+
+            gpuComputeFocusEnergy(lPyr[l], candEnergy, kEnergyRadius);
+            gpuFuseBestLevel(bestLaplacian[l], bestEnergy[l], lPyr[l], candEnergy);
+
+            cudaFree(candEnergy);
+            lPyr[l].free();
+        }
+    }
+
+    // Free energy maps (no longer needed).
+    for (auto& e : bestEnergy) { if (e) { cudaFree(e); e = nullptr; } }
+
+    // --- Reconstruct from fused Laplacian pyramid --------------------------
+    GpuLevel result;
+    if (!reconstructFromPyramid(bestLaplacian, numLevels, result))
+    {
+        copy_message(L"Pyramid reconstruction failed.", errorBuffer, errorBufferChars);
+        for (auto& b : bestLaplacian) b.free();
+        return FsResultStackFailed;
+    }
+
+    // --- Download and save -------------------------------------------------
+    HostImage output;
+    output.width          = result.width;
+    output.height         = result.height;
+    output.channels       = 3;
+    output.bitsPerChannel = 16;
+    output.stride         = result.width * 3 * 2;
+    output.data.resize(static_cast<size_t>(output.stride) * output.height);
+
+    if (!gpuDownloadU16(result, reinterpret_cast<uint16_t*>(output.data.data()), output.stride))
+    {
+        copy_message(L"GPU download failed.", errorBuffer, errorBufferChars);
+        result.free();
+        return FsResultExportFailed;
+    }
+    result.free();
+
+    std::wstring saveErr;
+    bool saved = wants_jpg
+        ? SaveJpegWic(output_wide.c_str(), output, 95, saveErr)
+        : SaveTiffWic(output_wide.c_str(), output, saveErr);
+
+    if (!saved)
+    {
+        copy_message(L"Export failed: " + saveErr, errorBuffer, errorBufferChars);
+        return FsResultExportFailed;
+    }
+
+    copy_message(L"Focus stack completed successfully.", errorBuffer, errorBufferChars);
+    return FsResultSuccess;
+}
