@@ -113,26 +113,39 @@ namespace
 
     // Build the Laplacian pyramid from a Gaussian pyramid.
     // laplacian[l] = gaussian[l] - upsample(gaussian[l+1])  for l < L
-    // laplacian[L] = gaussian[L]
+    // laplacian[L] = gaussian[L]   (coarsest level is a copy of the Gaussian base)
+    // Consumes the Gaussian pyramid (frees all levels).
     bool buildLaplacianPyramid(std::vector<GpuLevel>& gaussian, std::vector<GpuLevel>& laplacian, int numLevels)
     {
         laplacian.resize(numLevels + 1);
 
-        // Coarsest level
+        // Coarsest level is the Gaussian base
         laplacian[numLevels] = gaussian[numLevels];
         gaussian[numLevels].d_data = nullptr;  // Transfer ownership
 
+        // Build Laplacian levels: L[l] = G[l] - upsample(G[l+1])
+        // We must keep gaussian[l+1] alive for the upsample, so iterate
+        // top-down and defer freeing gaussian[l].
         for (int l = numLevels - 1; l >= 0; --l)
         {
+            // For l == numLevels-1, gaussian[l+1] was transferred to laplacian.
+            // For all other l, gaussian[l+1] is still valid.
+            const GpuLevel& coarser = (l == numLevels - 1)
+                ? laplacian[numLevels]
+                : gaussian[l + 1];
+
             GpuLevel upsampled;
-            if (!gpuUpsample2x(gaussian[l + 1].d_data ? gaussian[l + 1] : laplacian[l + 1],
-                               upsampled, gaussian[l].width, gaussian[l].height))
+            if (!gpuUpsample2x(coarser, upsampled, gaussian[l].width, gaussian[l].height))
                 return false;
             if (!gpuSubtract(gaussian[l], upsampled, laplacian[l]))
                 return false;
             upsampled.free();
-            gaussian[l].free();
         }
+
+        // Free all consumed Gaussian levels (except numLevels, already transferred)
+        for (int l = 0; l < numLevels; ++l)
+            gaussian[l].free();
+
         return true;
     }
 
@@ -154,7 +167,10 @@ namespace
             upsampled.free();
             laplacian[l].free();
         }
-        return true;
+
+        // Clamp final result to [0,1] — fusion of Laplacian coefficients from
+        // different source images can push sums outside the valid range.
+        return gpuClamp(result);
     }
 }
 
@@ -275,49 +291,59 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int error
 
     // --- Laplacian pyramid focus stacking ----------------------------------
     int numLevels = computeNumLevels(refW, refH);
-    const int kEnergyRadius = 5;  // Window radius for focus energy
-    size_t planePixels = static_cast<size_t>(refW) * refH;
+    const int kEnergyRadius = 7;  // Window radius for focus energy (15x15 window)
+    const float kBlendExponent = 6.0f;  // Higher = sharper selection (6 gives good blend)
 
-    // Process first image: build its pyramid and use as initial "best".
-    std::vector<GpuLevel> gaussian, laplacian;
-    if (!buildGaussianPyramid(gpuImages[0], gaussian, numLevels))
+    // Allocate accumulators for weighted fusion: accum = sum(w * laplacian), sumW = sum(w).
+    std::vector<GpuLevel> accumLaplacian(numLevels + 1);
+    std::vector<float*>   accumSumW(numLevels + 1, nullptr);
+
+    // Pre-allocate accumulator levels — we need to know dimensions from the first image's pyramid.
     {
-        copy_message(L"Failed to build Gaussian pyramid for image 1.", errorBuffer, errorBufferChars);
-        for (auto& g : gpuImages) g.free();
-        return FsResultStackFailed;
-    }
-    gpuImages[0].free();
-
-    if (!buildLaplacianPyramid(gaussian, laplacian, numLevels))
-    {
-        copy_message(L"Failed to build Laplacian pyramid for image 1.", errorBuffer, errorBufferChars);
-        for (auto& g : gpuImages) g.free();
-        return FsResultStackFailed;
-    }
-
-    // bestLaplacian and bestEnergy hold the running best across images.
-    std::vector<GpuLevel> bestLaplacian(numLevels + 1);
-    std::vector<float*>   bestEnergy(numLevels + 1, nullptr);
-
-    for (int l = 0; l <= numLevels; ++l)
-    {
-        bestLaplacian[l] = laplacian[l];
-        laplacian[l].d_data = nullptr;
-
-        size_t levelPixels = static_cast<size_t>(bestLaplacian[l].width) * bestLaplacian[l].height;
-        cudaMalloc(&bestEnergy[l], levelPixels * sizeof(float));
-
-        if (!gpuComputeFocusEnergy(bestLaplacian[l], bestEnergy[l], kEnergyRadius))
+        std::vector<GpuLevel> gaussian, laplacian;
+        if (!buildGaussianPyramid(gpuImages[0], gaussian, numLevels))
         {
-            copy_message(L"Failed computing focus energy for image 1.", errorBuffer, errorBufferChars);
+            copy_message(L"Failed to build Gaussian pyramid for image 1.", errorBuffer, errorBufferChars);
             for (auto& g : gpuImages) g.free();
-            for (auto& b : bestLaplacian) b.free();
-            for (auto& e : bestEnergy) { if (e) cudaFree(e); }
             return FsResultStackFailed;
+        }
+        gpuImages[0].free();
+
+        if (!buildLaplacianPyramid(gaussian, laplacian, numLevels))
+        {
+            copy_message(L"Failed to build Laplacian pyramid for image 1.", errorBuffer, errorBufferChars);
+            for (auto& g : gpuImages) g.free();
+            return FsResultStackFailed;
+        }
+
+        for (int l = 0; l <= numLevels; ++l)
+        {
+            // Allocate and zero the accumulator and weight maps
+            if (!gpuAllocLevel(accumLaplacian[l], laplacian[l].width, laplacian[l].height))
+            {
+                copy_message(L"Accumulator alloc failed.", errorBuffer, errorBufferChars);
+                for (auto& g : gpuImages) g.free();
+                for (auto& a : accumLaplacian) a.free();
+                return FsResultStackFailed;
+            }
+            size_t levelPixels = static_cast<size_t>(laplacian[l].width) * laplacian[l].height;
+            cudaMalloc(&accumSumW[l], levelPixels * sizeof(float));
+            cudaMemset(accumSumW[l], 0, levelPixels * sizeof(float));
+
+            // Accumulate first image.
+            // For the coarsest level (Gaussian base, not Laplacian), use equal weights
+            // since its "energy" reflects brightness, not focus quality.
+            float* candEnergy = nullptr;
+            cudaMalloc(&candEnergy, levelPixels * sizeof(float));
+            gpuComputeFocusEnergy(laplacian[l], candEnergy, kEnergyRadius);
+            float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
+            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], laplacian[l], candEnergy, levelExponent);
+            cudaFree(candEnergy);
+            laplacian[l].free();
         }
     }
 
-    // Process remaining images: build pyramid, compare, fuse.
+    // Process remaining images: build pyramid, accumulate weighted contribution.
     for (int i = 1; i < n; ++i)
     {
         std::vector<GpuLevel> gPyr, lPyr;
@@ -327,8 +353,8 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int error
             copy_message(L"Pyramid failed for image " + std::to_wstring(i + 1) + L".",
                          errorBuffer, errorBufferChars);
             for (auto& g : gpuImages) g.free();
-            for (auto& b : bestLaplacian) b.free();
-            for (auto& e : bestEnergy) { if (e) cudaFree(e); }
+            for (auto& a : accumLaplacian) a.free();
+            for (auto& w : accumSumW) { if (w) cudaFree(w); }
             return FsResultStackFailed;
         }
         gpuImages[i].free();
@@ -340,22 +366,28 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int error
             cudaMalloc(&candEnergy, levelPixels * sizeof(float));
 
             gpuComputeFocusEnergy(lPyr[l], candEnergy, kEnergyRadius);
-            gpuFuseBestLevel(bestLaplacian[l], bestEnergy[l], lPyr[l], candEnergy);
+            float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
+            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], lPyr[l], candEnergy, levelExponent);
 
             cudaFree(candEnergy);
             lPyr[l].free();
         }
     }
 
-    // Free energy maps (no longer needed).
-    for (auto& e : bestEnergy) { if (e) { cudaFree(e); e = nullptr; } }
+    // Normalize: accum /= sumW  for each level.
+    for (int l = 0; l <= numLevels; ++l)
+    {
+        gpuNormalizeFusionLevel(accumLaplacian[l], accumSumW[l]);
+        cudaFree(accumSumW[l]);
+        accumSumW[l] = nullptr;
+    }
 
     // --- Reconstruct from fused Laplacian pyramid --------------------------
     GpuLevel result;
-    if (!reconstructFromPyramid(bestLaplacian, numLevels, result))
+    if (!reconstructFromPyramid(accumLaplacian, numLevels, result))
     {
         copy_message(L"Pyramid reconstruction failed.", errorBuffer, errorBufferChars);
-        for (auto& b : bestLaplacian) b.free();
+        for (auto& a : accumLaplacian) a.free();
         return FsResultStackFailed;
     }
 

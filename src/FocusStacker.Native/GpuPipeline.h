@@ -49,7 +49,21 @@ bool gpuResize(const GpuLevel& src, GpuLevel& dst);
 // Output: single-channel float energy map on GPU.
 bool gpuComputeFocusEnergy(const GpuLevel& laplacian, float* d_energy, int windowRadius);
 
-// Fuse two sets of Laplacian levels: keeps the one with higher energy per pixel.
+// Fuse two sets of Laplacian levels using weighted blending based on energy.
+// blendSharpness controls transition hardness (higher = sharper, e.g. 8.0 = soft, 50.0 ≈ binary).
 // Updates bestLaplacian and bestEnergy in-place.
 bool gpuFuseBestLevel(GpuLevel& bestLaplacian, float* d_bestEnergy,
-                      const GpuLevel& candidateLaplacian, const float* d_candidateEnergy);
+                      const GpuLevel& candidateLaplacian, const float* d_candidateEnergy,
+                      float blendSharpness = 8.0f);
+
+// Accumulate weighted Laplacian coefficients: accum += energy^exponent * candidate, sumW += energy^exponent.
+// accumLevel and d_sumWeights must be pre-allocated and zeroed.
+bool gpuAccumFusionLevel(GpuLevel& accumLevel, float* d_sumWeights,
+                         const GpuLevel& candidateLaplacian, const float* d_candidateEnergy,
+                         float exponent = 6.0f);
+
+// Normalize accumulated Laplacian: accum /= sumW (per-pixel division).
+bool gpuNormalizeFusionLevel(GpuLevel& accumLevel, const float* d_sumWeights);
+
+// Clamp all pixel values in a GpuLevel to [minVal, maxVal] range.
+bool gpuClamp(GpuLevel& level, float minVal = 0.0f, float maxVal = 1.0f);

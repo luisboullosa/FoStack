@@ -124,6 +124,23 @@
 			],
 			"problemMatcher": [],
 			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Quality Eval (Ollama)",
+			"type": "shell",
+			"command": "pwsh",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-QualityEval.ps1"
+			],
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"panel": "new"
+			}
 		}
 	]
 }

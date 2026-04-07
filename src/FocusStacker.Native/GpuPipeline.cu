@@ -330,6 +330,7 @@ bool gpuComputeFocusEnergy(const GpuLevel& laplacian, float* d_energy, int windo
 }
 
 // Select best focus per pixel: if candidate energy > best energy, replace.
+// Keeps the Laplacian coefficients from the image with highest local focus energy.
 __global__ void kernelFuseBest(float* __restrict__ bestR,
                                 float* __restrict__ bestG,
                                 float* __restrict__ bestB,
@@ -338,7 +339,8 @@ __global__ void kernelFuseBest(float* __restrict__ bestR,
                                 const float* __restrict__ candG,
                                 const float* __restrict__ candB,
                                 const float* __restrict__ candEnergy,
-                                int totalPixels)
+                                int totalPixels,
+                                float /*blendSharpness - reserved*/)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= totalPixels) return;
@@ -353,7 +355,8 @@ __global__ void kernelFuseBest(float* __restrict__ bestR,
 }
 
 bool gpuFuseBestLevel(GpuLevel& bestLaplacian, float* d_bestEnergy,
-                      const GpuLevel& candidateLaplacian, const float* d_candidateEnergy)
+                      const GpuLevel& candidateLaplacian, const float* d_candidateEnergy,
+                      float blendSharpness)
 {
     int total = bestLaplacian.width * bestLaplacian.height;
     size_t pp = static_cast<size_t>(total);
@@ -370,7 +373,125 @@ bool gpuFuseBestLevel(GpuLevel& bestLaplacian, float* d_bestEnergy,
         candidateLaplacian.d_data + pp,
         candidateLaplacian.d_data + pp * 2,
         d_candidateEnergy,
+        total,
+        blendSharpness);
+
+    cudaError_t err = cudaGetLastError();
+    if (err != cudaSuccess) return false;
+    err = cudaDeviceSynchronize();
+    return err == cudaSuccess;
+}
+
+// ---------------------------------------------------------------------------
+//  Weighted accumulation fusion (all images accumulated, then normalized)
+// ---------------------------------------------------------------------------
+
+// Accumulate weighted Laplacian coefficients: accum += weight * candidate, sumW += weight.
+// weight = energy^exponent (higher exponent → harder selection).
+__global__ void kernelAccumFusion(float* __restrict__ accumR,
+                                   float* __restrict__ accumG,
+                                   float* __restrict__ accumB,
+                                   float* __restrict__ sumW,
+                                   const float* __restrict__ candR,
+                                   const float* __restrict__ candG,
+                                   const float* __restrict__ candB,
+                                   const float* __restrict__ candEnergy,
+                                   int totalPixels,
+                                   float exponent)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= totalPixels) return;
+
+    float w = powf(fmaxf(candEnergy[idx], 1e-12f), exponent);
+    accumR[idx] += w * candR[idx];
+    accumG[idx] += w * candG[idx];
+    accumB[idx] += w * candB[idx];
+    sumW[idx]   += w;
+}
+
+// Normalize accumulated result: accum /= sumW.
+__global__ void kernelNormalizeFusion(float* __restrict__ accumR,
+                                      float* __restrict__ accumG,
+                                      float* __restrict__ accumB,
+                                      const float* __restrict__ sumW,
+                                      int totalPixels)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= totalPixels) return;
+
+    float denom = fmaxf(sumW[idx], 1e-12f);
+    accumR[idx] /= denom;
+    accumG[idx] /= denom;
+    accumB[idx] /= denom;
+}
+
+bool gpuAccumFusionLevel(GpuLevel& accumLevel, float* d_sumWeights,
+                         const GpuLevel& candidateLaplacian, const float* d_candidateEnergy,
+                         float exponent)
+{
+    int total = accumLevel.width * accumLevel.height;
+    size_t pp = static_cast<size_t>(total);
+
+    int threads = 256;
+    int blocks  = (total + threads - 1) / threads;
+
+    kernelAccumFusion<<<blocks, threads>>>(
+        accumLevel.d_data,
+        accumLevel.d_data + pp,
+        accumLevel.d_data + pp * 2,
+        d_sumWeights,
+        candidateLaplacian.d_data,
+        candidateLaplacian.d_data + pp,
+        candidateLaplacian.d_data + pp * 2,
+        d_candidateEnergy,
+        total,
+        exponent);
+
+    cudaError_t err = cudaGetLastError();
+    if (err != cudaSuccess) return false;
+    err = cudaDeviceSynchronize();
+    return err == cudaSuccess;
+}
+
+bool gpuNormalizeFusionLevel(GpuLevel& accumLevel, const float* d_sumWeights)
+{
+    int total = accumLevel.width * accumLevel.height;
+    size_t pp = static_cast<size_t>(total);
+
+    int threads = 256;
+    int blocks  = (total + threads - 1) / threads;
+
+    kernelNormalizeFusion<<<blocks, threads>>>(
+        accumLevel.d_data,
+        accumLevel.d_data + pp,
+        accumLevel.d_data + pp * 2,
+        d_sumWeights,
         total);
+
+    cudaError_t err = cudaGetLastError();
+    if (err != cudaSuccess) return false;
+    err = cudaDeviceSynchronize();
+    return err == cudaSuccess;
+}
+
+// ---------------------------------------------------------------------------
+//  Clamp all pixel values in a GpuLevel to [minVal, maxVal]
+// ---------------------------------------------------------------------------
+__global__ void kernelClamp(float* __restrict__ data, int totalElements,
+                            float minVal, float maxVal)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= totalElements) return;
+    data[idx] = fminf(fmaxf(data[idx], minVal), maxVal);
+}
+
+bool gpuClamp(GpuLevel& level, float minVal, float maxVal)
+{
+    int totalElements = level.width * level.height * level.channels;
+    int threads = 256;
+    int blocks  = (totalElements + threads - 1) / threads;
+
+    kernelClamp<<<blocks, threads>>>(level.d_data, totalElements, minVal, maxVal);
 
     cudaError_t err = cudaGetLastError();
     if (err != cudaSuccess) return false;
