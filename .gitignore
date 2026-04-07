@@ -22,3 +22,9 @@ cmake_install.cmake
 *.vcxproj
 *.vcxproj.filters
 *.sln.DotSettings.user
+
+# Test images and output (large binaries, user-supplied)
+tests/images/
+tests/output/
+tests/runner/bin/
+tests/runner/obj/

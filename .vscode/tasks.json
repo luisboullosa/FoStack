@@ -33,6 +33,68 @@
 			"isBackground": false,
 			"problemMatcher": [],
 			"group": "build"
+		},
+		{
+			"label": "Test: Smoke (Custom)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Smoke.ps1", "-Backend", "CUSTOM"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Test: Smoke (CUVI)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Smoke.ps1", "-Backend", "CUVI"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Test: Quality (Custom)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Quality.ps1", "-Backend", "CUSTOM"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Test: Quality (CUVI)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Quality.ps1", "-Backend", "CUVI"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Test: Performance (Custom)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Performance.ps1", "-Backend", "CUSTOM"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Test: Performance (CUVI)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Performance.ps1", "-Backend", "CUVI"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Test: Compare Backends",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Compare.ps1"],
+			"problemMatcher": [],
+			"group": "test"
 		}
 	]
 }
