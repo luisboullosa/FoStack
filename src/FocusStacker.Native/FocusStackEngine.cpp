@@ -300,3 +300,21 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, const int
     copy_message(L"Focus stack completed successfully.", errorBuffer, errorBufferChars);
     return FsResultSuccess;
 }
+
+int FsBenchmarkRun(const wchar_t* manifestPath,
+                   wchar_t* errorBuffer, int errorBufferChars,
+                   double* elapsedMs)
+{
+    LARGE_INTEGER freq, start, end;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+
+    int result = FsRunFocusStack(manifestPath, errorBuffer, errorBufferChars);
+
+    QueryPerformanceCounter(&end);
+
+    if (elapsedMs)
+        *elapsedMs = static_cast<double>(end.QuadPart - start.QuadPart) * 1000.0 / freq.QuadPart;
+
+    return result;
+}
