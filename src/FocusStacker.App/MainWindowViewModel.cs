@@ -390,7 +390,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private void RefreshDiagnostics()
     {
         var diagnostics = _nativeEngineService.GetDiagnostics();
-        EngineAvailabilityText = diagnostics.NativeEnginePresent ? "Native stub detected" : "Managed estimate fallback";
+        EngineAvailabilityText = diagnostics.NativeEnginePresent ? "Native backend detected" : "Managed estimate fallback";
         DiagnosticsText = diagnostics.NativeEngineVersion is null
             ? diagnostics.Message
             : $"{diagnostics.Message} Native version: {diagnostics.NativeEngineVersion}.";

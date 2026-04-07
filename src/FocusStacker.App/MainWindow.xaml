@@ -279,11 +279,11 @@
                         <StackPanel>
                             <TextBlock FontSize="11"
                                        Foreground="#FF786F63"
-                                       Text="NEXT NATIVE STEP" />
+                                       Text="NATIVE BACKEND" />
                             <TextBlock Margin="0,6,0,0"
                                        TextWrapping="Wrap"
                                        Foreground="#FF2D2D2D"
-                                       Text="Build the native stub, then replace its placeholder entry points with CUVI loading, optional ECC alignment, focusStack, and TIFF/JPG export." />
+                                       Text="The app is wired to the native engine for runtime estimates and merge execution. Current backend support centers on CUVI-based processing plus the custom CUDA path under active development." />
                         </StackPanel>
                     </Border>
 

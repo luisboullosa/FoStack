@@ -79,7 +79,7 @@ public sealed class NativeEngineService
             NativeEnginePath = nativePath,
             NativeEngineVersion = version,
             Message = present
-                ? $"Native engine located at {nativePath}. {cuviState} Native stub version: {version ?? "unavailable"}."
+                ? $"Native engine located at {nativePath}. {cuviState} Engine version: {version ?? "unavailable"}."
                 : $"Native engine DLL not found at {nativePath}. The UI is using a managed runtime estimate fallback and merge requests will stop at the native boundary. {cuviState}",
         };
     }
@@ -130,7 +130,7 @@ public sealed class NativeEngineService
                 {
                     Stage = ProcessingStage.Aligning,
                     PercentComplete = 42,
-                    Message = "Handing alignment-enabled job to the native engine stub.",
+                    Message = "Handing alignment-enabled job to the native engine.",
                 });
             }
             else
@@ -139,7 +139,7 @@ public sealed class NativeEngineService
                 {
                     Stage = ProcessingStage.Stacking,
                     PercentComplete = 58,
-                    Message = "Handing stack job to the native engine stub.",
+                    Message = "Handing stack job to the native engine.",
                 });
             }
 
