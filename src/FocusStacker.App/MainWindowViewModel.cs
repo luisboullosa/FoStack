@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Media.Imaging;
 using FocusStacker.App.Services;
 using FocusStacker.Core;
 
@@ -24,6 +26,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private string _progressDetailText = "No active merge.";
     private double _progressPercent;
     private bool _isBusy;
+    private StackImageItem? _selectedCompareImage;
+    private BitmapSource? _compareInputImage;
+    private BitmapSource? _compareOutputImage;
+    private string? _lastOutputPath;
 
     public MainWindowViewModel()
     {
@@ -140,6 +146,39 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public bool CanStartProcessing => !IsBusy && _images.Count >= 2 && !string.IsNullOrWhiteSpace(OutputPath);
 
+    public Visibility ComparisonVisibility =>
+        _compareOutputImage is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    public StackImageItem? SelectedCompareImage
+    {
+        get => _selectedCompareImage;
+        set
+        {
+            if (SetProperty(ref _selectedCompareImage, value))
+            {
+                LoadCompareInputImage();
+            }
+        }
+    }
+
+    public BitmapSource? CompareInputImage
+    {
+        get => _compareInputImage;
+        private set => SetProperty(ref _compareInputImage, value);
+    }
+
+    public BitmapSource? CompareOutputImage
+    {
+        get => _compareOutputImage;
+        private set
+        {
+            if (SetProperty(ref _compareOutputImage, value))
+            {
+                OnPropertyChanged(nameof(ComparisonVisibility));
+            }
+        }
+    }
+
     public string StackSummaryText
     {
         get
@@ -233,6 +272,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             var result = await _nativeEngineService.ProcessAsync(job, progress, _mergeCancellation.Token);
             StatusText = result.Message;
             ProgressPercent = result.FinalStage == ProcessingStage.Completed ? 100 : ProgressPercent;
+
+            if (result.FinalStage == ProcessingStage.Completed)
+            {
+                _lastOutputPath = job.OutputPath;
+                LoadCompareOutputImage();
+                if (_images.Count > 0)
+                {
+                    SelectedCompareImage = _images[_images.Count / 2];
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -263,6 +312,48 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             AlignBeforeStack = AlignBeforeStack,
             TotalInputBytes = _images.Sum(image => image.FileSizeBytes),
         };
+    }
+
+    private void LoadCompareInputImage()
+    {
+        if (_selectedCompareImage is null || !File.Exists(_selectedCompareImage.FilePath))
+        {
+            CompareInputImage = null;
+            return;
+        }
+
+        CompareInputImage = LoadImageThumbnail(_selectedCompareImage.FilePath);
+    }
+
+    private void LoadCompareOutputImage()
+    {
+        if (_lastOutputPath is null || !File.Exists(_lastOutputPath))
+        {
+            CompareOutputImage = null;
+            return;
+        }
+
+        CompareOutputImage = LoadImageThumbnail(_lastOutputPath);
+    }
+
+    private static BitmapSource? LoadImageThumbnail(string path)
+    {
+        try
+        {
+            var uri = new Uri(path, UriKind.Absolute);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.UriSource = uri;
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.DecodePixelWidth = 800;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void RefreshDerivedState()
