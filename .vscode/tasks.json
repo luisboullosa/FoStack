@@ -2,7 +2,7 @@
 	"version": "2.0.0",
 	"tasks": [
 		{
-			"label": "Build FoStack",
+			"label": "Build FoStack (Custom backend)",
 			"type": "shell",
 			"command": "powershell",
 			"args": [
@@ -10,11 +10,137 @@
 				"-ExecutionPolicy",
 				"Bypass",
 				"-Command",
-				"dotnet build .\\FocusStacker.sln; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake -S .\\src\\FocusStacker.Native -B .\\artifacts\\native; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build .\\artifacts\\native --config Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Copy-Item .\\artifacts\\native\\Release\\FocusStacker.Native.dll .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force; Copy-Item 'D:\\Development\\Tools\\cuvi\\2.0.2.windows.x64\\bin\\cuvi64_202.dll' .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force"
+				"dotnet build .\\FocusStacker.sln; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake -S .\\src\\FocusStacker.Native -B .\\artifacts\\native-custom -DFS_BACKEND=CUSTOM; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build .\\artifacts\\native-custom --config Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Copy-Item .\\artifacts\\native-custom\\Release\\FocusStacker.Native.dll .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			}
+		},
+		{
+			"label": "Build FoStack (CUVI backend)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"dotnet build .\\FocusStacker.sln; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake -S .\\src\\FocusStacker.Native -B .\\artifacts\\native-cuvi -DFS_BACKEND=CUVI; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build .\\artifacts\\native-cuvi --config Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Copy-Item .\\artifacts\\native-cuvi\\Release\\FocusStacker.Native.dll .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force; Copy-Item 'D:\\Development\\Tools\\cuvi\\2.0.2.windows.x64\\bin\\cuvi64_202.dll' .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force"
 			],
 			"isBackground": false,
 			"problemMatcher": [],
 			"group": "build"
+		},
+		{
+			"label": "Test: Smoke (Custom)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Smoke.ps1", "-Backend", "CUSTOM"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Test: Smoke (CUVI)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Smoke.ps1", "-Backend", "CUVI"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Test: Quality (Custom)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Quality.ps1", "-Backend", "CUSTOM"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Test: Quality (CUVI)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Quality.ps1", "-Backend", "CUVI"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Test: Performance (Custom)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Performance.ps1", "-Backend", "CUSTOM"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Test: Performance (CUVI)",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Performance.ps1", "-Backend", "CUVI"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Test: Compare Backends",
+			"type": "shell",
+			"command": "powershell",
+			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Compare.ps1"],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": ["Build FoStack (CUVI backend)", "Build FoStack (Custom backend)"]
+		},
+		{
+			"label": "Launch FoStack (Custom backend)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"& { $exe = Resolve-Path \".\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\FocusStacker.App.exe\"; Start-Process -FilePath $exe }"
+			],
+			"problemMatcher": [],
+			"dependsOn": "Build FoStack (Custom backend)"
+		},
+		{
+			"label": "Launch FoStack (CUVI backend)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				"& { $exe = Resolve-Path \".\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\FocusStacker.App.exe\"; Start-Process -FilePath $exe }"
+			],
+			"problemMatcher": [],
+			"dependsOn": "Build FoStack (CUVI backend)"
+		},
+		{
+			"label": "Quality Eval (Ollama)",
+			"type": "shell",
+			"command": "pwsh",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-QualityEval.ps1"
+			],
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"panel": "new"
+			}
 		}
 	]
 }

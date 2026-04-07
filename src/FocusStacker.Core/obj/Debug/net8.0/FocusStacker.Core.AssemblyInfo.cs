@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("FocusStacker.Core")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+f82100ab15771301534aadd4e04a74e34ecc3bdd")]
 [assembly: System.Reflection.AssemblyProductAttribute("FocusStacker.Core")]
 [assembly: System.Reflection.AssemblyTitleAttribute("FocusStacker.Core")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

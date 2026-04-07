@@ -59,7 +59,7 @@ namespace
     // Collect all quoted strings inside the "inputs" array.
     std::vector<std::string> collect_inputs(const std::wstring& source)
     {
-        const std::wregex input_regex(LR"json("inputs"\s*:\s*\[(.*?)\])json", std::regex::icase);
+        const std::wregex input_regex(LR"json("inputs"\s*:\s*\[([\s\S]*?)\])json", std::regex::icase);
         std::wsmatch match;
         if (!std::regex_search(source, match, input_regex) || match.size() <= 1)
         {
@@ -299,4 +299,22 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, const int
 
     copy_message(L"Focus stack completed successfully.", errorBuffer, errorBufferChars);
     return FsResultSuccess;
+}
+
+int FsBenchmarkRun(const wchar_t* manifestPath,
+                   wchar_t* errorBuffer, int errorBufferChars,
+                   double* elapsedMs)
+{
+    LARGE_INTEGER freq, start, end;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+
+    int result = FsRunFocusStack(manifestPath, errorBuffer, errorBufferChars);
+
+    QueryPerformanceCounter(&end);
+
+    if (elapsedMs)
+        *elapsedMs = static_cast<double>(end.QuadPart - start.QuadPart) * 1000.0 / freq.QuadPart;
+
+    return result;
 }
