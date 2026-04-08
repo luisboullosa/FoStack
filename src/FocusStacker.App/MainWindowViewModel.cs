@@ -17,7 +17,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool _alignBeforeStack = true;
     private string _outputPath = string.Empty;
     private StackOutputFormat _selectedOutputFormat = StackOutputFormat.Tiff;
-    private string _statusText = "Add a TIFF or DNG stack to begin. NEF is accepted only as a reminder that Lightroom pre-conversion is required.";
+    private string _statusText = "Add a TIFF or DNG stack to begin.";
     private string _estimatedRuntimeText = "Estimate unavailable";
     private string _estimatedDurationShortText = "--";
     private string _estimateConfidenceText = "Confidence: --";
@@ -365,7 +365,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
         if (_images.Count == 0)
         {
-            StatusText = "Add a TIFF or DNG stack to begin. NEF is accepted only as a reminder that Lightroom pre-conversion is required.";
+            StatusText = "Add a TIFF or DNG stack to begin.";
         }
     }
 
@@ -373,7 +373,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     {
         if (_images.Count == 0)
         {
-            EstimatedRuntimeText = "Estimate unavailable";
+            EstimatedRuntimeText = "Estimate unavailable.";
             EstimatedDurationShortText = "--";
             EstimateConfidenceText = "Confidence: --";
             return;

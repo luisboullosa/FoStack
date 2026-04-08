@@ -38,7 +38,7 @@
                     <TextBlock Margin="0,6,0,0"
                                FontSize="14"
                                Foreground="#FFD6E3DD"
-                               Text="GPU-assisted focus stacking with optional alignment, Lightroom-friendly ingestion, and 16-bit TIFF output planning." />
+                               Text="GPU-assisted focus stacking with optional alignment, and 16-bit TIFF output." />
                 </StackPanel>
 
                 <Border Grid.Column="1"
@@ -73,7 +73,7 @@
                            Foreground="#FF5B5B56"
                            Text="{Binding StatusText}" />
                 <TextBlock DockPanel.Dock="Right"
-                           VerticalAlignment="Center"
+                           VerticalAlignment="Right"
                            FontSize="14"
                            FontWeight="SemiBold"
                            Foreground="#FF1F5E5B"
@@ -261,10 +261,6 @@
                                            FontWeight="SemiBold"
                                            Foreground="#FF2D2D2D"
                                            Text="DNG, TIFF" />
-                                <TextBlock Margin="0,4,0,0"
-                                           TextWrapping="Wrap"
-                                           Foreground="#FF6E685E"
-                                           Text="NEF is expected through Lightroom pre-conversion in the first release." />
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -283,7 +279,7 @@
                             <TextBlock Margin="0,6,0,0"
                                        TextWrapping="Wrap"
                                        Foreground="#FF2D2D2D"
-                                       Text="The app is wired to the native engine for runtime estimates and merge execution. Current backend support centers on CUVI-based processing plus the custom CUDA path under active development." />
+                                       Text="The app is wired to the native engine for runtime estimates and merge execution. Current backend support centers on the custom CUDA path under active development, with parity to CUVILIB." />
                         </StackPanel>
                     </Border>
 
