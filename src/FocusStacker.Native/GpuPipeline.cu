@@ -397,12 +397,13 @@ __global__ void kernelAccumFusion(float* __restrict__ accumR,
                                    const float* __restrict__ candB,
                                    const float* __restrict__ candEnergy,
                                    int totalPixels,
-                                   float exponent)
+                                   float exponent,
+                                   float priorWeight)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= totalPixels) return;
 
-    float w = powf(fmaxf(candEnergy[idx], 1e-12f), exponent);
+    float w = powf(fmaxf(candEnergy[idx], 1e-12f), exponent) * priorWeight;
     accumR[idx] += w * candR[idx];
     accumG[idx] += w * candG[idx];
     accumB[idx] += w * candB[idx];
@@ -427,7 +428,8 @@ __global__ void kernelNormalizeFusion(float* __restrict__ accumR,
 
 bool gpuAccumFusionLevel(GpuLevel& accumLevel, float* d_sumWeights,
                          const GpuLevel& candidateLaplacian, const float* d_candidateEnergy,
-                         float exponent)
+                         float exponent,
+                         float priorWeight)
 {
     int total = accumLevel.width * accumLevel.height;
     size_t pp = static_cast<size_t>(total);
@@ -445,7 +447,8 @@ bool gpuAccumFusionLevel(GpuLevel& accumLevel, float* d_sumWeights,
         candidateLaplacian.d_data + pp * 2,
         d_candidateEnergy,
         total,
-        exponent);
+        exponent,
+        priorWeight);
 
     cudaError_t err = cudaGetLastError();
     if (err != cudaSuccess) return false;

@@ -12,6 +12,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _viewModel = new MainWindowViewModel();
         DataContext = _viewModel;
+        Loaded += async (_, _) => await _viewModel.InitializeAsync();
     }
 
     private void AddImages_Click(object sender, RoutedEventArgs e)
@@ -59,6 +60,90 @@ public partial class MainWindow : Window
     private async void StartMerge_Click(object sender, RoutedEventArgs e)
     {
         await _viewModel.StartProcessingAsync();
+    }
+
+    private async void CurateWithOllama_Click(object sender, RoutedEventArgs e)
+    {
+        var result = await _viewModel.CurateImagesWithOllamaAsync();
+        if (result is null)
+        {
+            return;
+        }
+
+        if (result.RemoveCount == 0)
+        {
+            MessageBox.Show(
+                this,
+                "Ollama reviewed the stack and did not suggest removing any frames.",
+                "FoStack",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var preview = string.Join(
+            Environment.NewLine,
+            result.Decisions
+                .Where(decision => !decision.Keep)
+                .Take(5)
+                .Select(decision => $"- {decision.FileName}: {decision.Reason}"));
+
+        var message = $"Ollama suggests removing {result.RemoveCount} image(s) from the current stack. Apply the curation?";
+        if (!string.IsNullOrWhiteSpace(preview))
+        {
+            message += Environment.NewLine + Environment.NewLine + preview;
+        }
+
+        var choice = MessageBox.Show(this, message, "Apply Ollama curation", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (choice == MessageBoxResult.Yes)
+        {
+            _viewModel.ApplyOllamaCuration(result);
+        }
+        else
+        {
+            _viewModel.DismissOllamaCuration(result);
+        }
+    }
+
+    private async void RefreshIntegrations_Click(object sender, RoutedEventArgs e)
+    {
+        await _viewModel.RefreshIntegrationStatusAsync();
+    }
+
+    private async void RunOllamaTuning_Click(object sender, RoutedEventArgs e)
+    {
+        var result = await _viewModel.RunOllamaTuningAsync();
+        if (result is null)
+        {
+            return;
+        }
+
+        MessageBox.Show(
+            this,
+            $"Best candidate: {result.BestCandidateName}{Environment.NewLine}Score: {result.BestScore}/100{Environment.NewLine}{Environment.NewLine}{result.Summary}{Environment.NewLine}{result.Issues}",
+            "FoStack experimental tuning",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
+    private void RotateInputLeft_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.RotateInputPreview(-1);
+    }
+
+    private void RotateInputRight_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.RotateInputPreview(1);
+    }
+
+    private void RotateOutputLeft_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.RotateOutputPreview(-1);
+    }
+
+    private void RotateOutputRight_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.RotateOutputPreview(1);
     }
 
     private void CancelMerge_Click(object sender, RoutedEventArgs e)

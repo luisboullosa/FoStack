@@ -30,6 +30,20 @@
   - `CUVI_ROOT`: CUVI SDK root directory
   - `CUVI_PATH`: CUVI runtime `bin` directory
 
+Recommended Windows setup:
+
+```powershell
+setx CUVI_ROOT "D:\Development\Tools\cuvi\2.0.2.windows.x64"
+setx CUVI_PATH "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin"
+```
+
+Notes:
+
+- `setx` persists these variables at the user scope for future terminals and future VS Code launches
+- after running `setx`, restart VS Code or open a new shell before building or launching the app
+- keep the CUVI SDK outside the repository and point `CUVI_ROOT`/`CUVI_PATH` at that local install
+- do not commit machine-specific path files; if you want a convenience setup script, keep it in an untracked file such as `scripts/Set-DevEnvironment.local.ps1`, which is ignored by this repo
+
 CUVI is used for:
 
 - building the `CUVI` native backend
@@ -50,7 +64,7 @@ The CUVI SDK and runtime are not redistributed by this repository.
 - Local image sets under `tests/images/`
 - PowerShell 7 for `tests/Test-QualityEval.ps1`
 - Ollama running locally on `http://localhost:11434`
-- A local vision-capable Ollama model such as `gemma3:12b` or `minicpm-v`
+- A local vision-capable Ollama model such as `gemma3:12b` or `minicpm-v:latest`
 - ImageMagick if you want PSNR/SSIM comparisons in the comparison and quality scripts
 
 ## Current build/test matrix
