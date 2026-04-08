@@ -18,11 +18,39 @@ $testOut  = "$root\tests\output"
 $runner   = "$root\tests\runner"
 $imagesRoot = "$root\tests\images"
 
+function Resolve-CuviBinPath {
+    if ($env:CUVI_PATH -and (Test-Path $env:CUVI_PATH)) {
+        return $env:CUVI_PATH
+    }
+
+    if ($env:CUVI_ROOT) {
+        $candidate = Join-Path $env:CUVI_ROOT "bin"
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Stage-CuviRuntime([string]$destinationDir) {
+    $cuviBin = Resolve-CuviBinPath
+    if (-not $cuviBin) { Write-Error "CUVI runtime not found. Set CUVI_PATH or CUVI_ROOT."; return }
+    $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
+    if (-not (Test-Path $cuviDll)) { Write-Error "CUVI runtime DLL not found at $cuviDll."; return }
+    $env:PATH = "$cuviBin;$env:PATH"
+    Copy-Item $cuviDll "$destinationDir" -Force
+}
+
 function Get-TestImages($path) {
     Get-ChildItem $path -File | Where-Object { $_.Extension -in '.tif', '.tiff', '.dng', '.jpg', '.jpeg' }
 }
 
 function Get-ImageSets {
+    if (-not (Test-Path $imagesRoot)) {
+        return @()
+    }
+
     $sets = @()
     $subdirs = Get-ChildItem $imagesRoot -Directory
     foreach ($dir in $subdirs) {
@@ -57,8 +85,7 @@ if (-not (Test-Path $dllSrc)) { Write-Error "$Backend DLL not built. Run the bui
 Copy-Item $dllSrc "$runnerBin\" -Force
 
 if ($Backend -eq "CUVI") {
-    $env:PATH = "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin;" + $env:PATH
-    Copy-Item "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin\cuvi64_202.dll" "$runnerBin\" -Force
+    Stage-CuviRuntime "$runnerBin\"
 }
 
 New-Item -ItemType Directory -Path $testOut -Force | Out-Null

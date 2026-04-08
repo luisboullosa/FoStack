@@ -8,10 +8,14 @@ if(FS_BACKEND STREQUAL "CUVI")
 # --- CUVI backend ------------------------------------------------------
     project(FocusStackerNative LANGUAGES CXX)
 
-    set(CUVI_ROOT "D:/Development/Tools/cuvi/2.0.2.windows.x64" CACHE PATH "CUVILib install root")
+    if(DEFINED ENV{CUVI_ROOT} AND NOT "$ENV{CUVI_ROOT}" STREQUAL "")
+        set(CUVI_ROOT "$ENV{CUVI_ROOT}" CACHE PATH "CUVILib install root")
+    else()
+        set(CUVI_ROOT "" CACHE PATH "CUVILib install root")
+    endif()
 
     if(NOT EXISTS "${CUVI_ROOT}/include/cuvi.h")
-        message(FATAL_ERROR "CUVI SDK not found at ${CUVI_ROOT}.")
+        message(FATAL_ERROR "CUVI SDK not found. Set CUVI_ROOT to the CUVI SDK install root.")
     endif()
 
     add_library(FocusStacker.Native SHARED

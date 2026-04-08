@@ -37,6 +37,11 @@ extern "C"
     FS_EXPORT int FsEstimateRuntime(const FsEstimateRequest* request, FsEstimateResult* result);
     FS_EXPORT int FsGetVersion(wchar_t* buffer, int bufferChars);
     FS_EXPORT int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int errorBufferChars);
+    FS_EXPORT int FsProbeAlignment(const wchar_t* referenceImagePath,
+                                   const wchar_t* inputImagePath,
+                                   int probeMode,
+                                   wchar_t* errorBuffer,
+                                   int errorBufferChars);
 
     // Benchmark wrapper: runs FsRunFocusStack and reports wall-clock milliseconds.
     FS_EXPORT int FsBenchmarkRun(const wchar_t* manifestPath,

@@ -15,11 +15,47 @@ $testOut  = "$root\tests\output"
 $runner   = "$root\tests\runner"
 $imagesRoot = "$root\tests\images"
 
+function Resolve-CuviBinPath {
+    if ($env:CUVI_PATH -and (Test-Path $env:CUVI_PATH)) {
+        return $env:CUVI_PATH
+    }
+
+    if ($env:CUVI_ROOT) {
+        $candidate = Join-Path $env:CUVI_ROOT "bin"
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Stage-CuviRuntime([string]$destinationDir) {
+    $cuviBin = Resolve-CuviBinPath
+    if (-not $cuviBin) {
+        Write-Error "CUVI runtime not found. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root."
+        return
+    }
+
+    $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
+    if (-not (Test-Path $cuviDll)) {
+        Write-Error "CUVI runtime DLL not found at $cuviDll."
+        return
+    }
+
+    $env:PATH = "$cuviBin;$env:PATH"
+    Copy-Item $cuviDll $destinationDir -Force
+}
+
 function Get-TestImages($path) {
     Get-ChildItem $path -File | Where-Object { $_.Extension -in '.tif', '.tiff', '.dng', '.jpg', '.jpeg' }
 }
 
 function Get-DefaultImageDir {
+    if (-not (Test-Path $imagesRoot)) {
+        return $null
+    }
+
     $imageSets = Get-ChildItem $imagesRoot -Directory
     if ($imageSets.Count -gt 0) {
         return $imageSets[0].FullName
@@ -59,8 +95,7 @@ if ($Backend -ne "Current")
     Copy-Item $dllSrc "$runnerBin\" -Force
 
     if ($Backend -eq "CUVI") {
-        $env:PATH = "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin;" + $env:PATH
-        Copy-Item "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin\cuvi64_202.dll" "$runnerBin\" -Force
+        Stage-CuviRuntime "$runnerBin\"
     }
 }
 else
@@ -131,7 +166,7 @@ if ($imageDir) {
     if (Test-Path $outFileAlign) { Remove-Item $outFileAlign }
     Run-Test "Stack (with align)" { Invoke-Runner (Get-RunnerArgs -BaseArguments @("smoke", $imageDir, $outFileAlign, "--align")) }
 } else {
-    Write-Host "  (skipping stack tests — no image sets in tests\images\)" -ForegroundColor DarkGray
+    Write-Host "  (skipping stack tests — add local image sets under tests\images\ to exercise end-to-end stacking)" -ForegroundColor DarkGray
 }
 
 Write-Host "`n--- Results: $pass passed, $fail failed ---" -ForegroundColor $(if ($fail -gt 0) { "Red" } else { "Green" })

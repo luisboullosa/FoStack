@@ -23,13 +23,16 @@ static extern int FsRunFocusStack(string manifestPath, StringBuilder errorBuffer
 [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
 static extern int FsBenchmarkRun(string manifestPath, StringBuilder errorBuffer, int errorBufferChars, out double elapsedMs);
 
+[DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+static extern int FsProbeAlignment(string referenceImagePath, string inputImagePath, int probeMode, StringBuilder errorBuffer, int errorBufferChars);
+
 // -----------------------------------------------------------------------
 //  Command dispatch
 // -----------------------------------------------------------------------
 if (args.Length < 1)
 {
     Console.Error.WriteLine("Usage: TestRunner <command> [args...]");
-    Console.Error.WriteLine("Commands: version | estimate | smoke <inputDir> <output> [--align] [--max-dimension <px>] | benchmark <inputDir> <output> [--align] [--max-dimension <px>]");
+    Console.Error.WriteLine("Commands: version | estimate | smoke <inputDir> <output> [--align] [--max-dimension <px>] | benchmark <inputDir> <output> [--align] [--max-dimension <px>] | probe-align <referenceImage> <inputImage> <mode> [--max-dimension <px>]");
     return 1;
 }
 
@@ -43,6 +46,7 @@ try
         "estimate"  => RunEstimate(),
         "smoke"     => RunSmoke(args),
         "benchmark" => RunBenchmark(args),
+        "probe-align" => RunProbeAlign(args),
         _           => Error($"Unknown command: {command}")
     };
 }
@@ -117,6 +121,33 @@ static int RunBenchmark(string[] args)
     }
     var size = new FileInfo(args[2]).Length;
     Console.WriteLine($"OK  elapsed={ms:F0}ms output={args[2]} size={size / 1024}KB");
+    return 0;
+}
+
+static int RunProbeAlign(string[] args)
+{
+    if (args.Length < 4) return Error("Usage: probe-align <referenceImage> <inputImage> <mode> [--max-dimension <px>]");
+    if (!int.TryParse(args[3], out var probeMode)) return Error("Probe mode must be an integer.");
+
+    var referenceImagePath = args[1];
+    var inputImagePath = args[2];
+    string? tempDirectory = null;
+
+    if (GetMaxDimension(args) is int maxDimension)
+    {
+        (referenceImagePath, inputImagePath, tempDirectory) = PrepareProbeInputs(referenceImagePath, inputImagePath, maxDimension);
+    }
+
+    var errBuf = new StringBuilder(2048);
+    int rc = FsProbeAlignment(referenceImagePath, inputImagePath, probeMode, errBuf, errBuf.Capacity);
+    TryDeleteDirectory(tempDirectory);
+    if (rc != 0)
+    {
+        Console.Error.WriteLine($"FAIL  code={rc} msg={errBuf}");
+        return rc;
+    }
+
+    Console.WriteLine($"OK  {errBuf}");
     return 0;
 }
 
@@ -215,6 +246,13 @@ static (List<string> images, string? tempDirectory) PrepareInputs(List<string> i
     return (preparedImages, tempDirectory);
 }
 
+static (string referenceImagePath, string inputImagePath, string? tempDirectory) PrepareProbeInputs(string referenceImagePath, string inputImagePath, int maxDimension)
+{
+    var images = new List<string> { referenceImagePath, inputImagePath };
+    var (preparedImages, tempDirectory) = PrepareInputs(images, maxDimension);
+    return (preparedImages[0], preparedImages[1], tempDirectory);
+}
+
 static (int width, int height) ReadDimensions(string path)
 {
     using var stream = File.OpenRead(path);
@@ -246,6 +284,20 @@ static void ResizeToTiff(string sourcePath, string targetPath, int maxDimension)
 
     using var outputStream = File.Create(targetPath);
     encoder.Save(outputStream);
+}
+
+static void TryDeleteDirectory(string? path)
+{
+    try
+    {
+        if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+        {
+            Directory.Delete(path, true);
+        }
+    }
+    catch
+    {
+    }
 }
 
 // -----------------------------------------------------------------------

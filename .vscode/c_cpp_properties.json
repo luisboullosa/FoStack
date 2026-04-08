@@ -4,9 +4,9 @@
             "name": "Win64-Custom",
             "includePath": [
                 "${workspaceFolder}/src/FocusStacker.Native",
-                "D:/Development/Tools/cuvi/2.0.2.windows.x64/include",
-                "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.2/include",
-                "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.2/include/cccl"
+                "${env:CUVI_ROOT}/include",
+                "${env:CUDA_PATH}/include",
+                "${env:CUDA_PATH}/include/cccl"
             ],
             "defines": [
                 "_WIN32",
@@ -15,7 +15,7 @@
                 "WIN32_LEAN_AND_MEAN",
                 "NOMINMAX"
             ],
-            "compilerPath": "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe",
+            "compilerPath": "cl.exe",
             "cStandard": "c17",
             "cppStandard": "c++20",
             "intelliSenseMode": "windows-msvc-x64"
@@ -24,9 +24,9 @@
             "name": "Win64-CUVI",
             "includePath": [
                 "${workspaceFolder}/src/FocusStacker.Native",
-                "D:/Development/Tools/cuvi/2.0.2.windows.x64/include",
-                "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.2/include",
-                "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.2/include/cccl"
+                "${env:CUVI_ROOT}/include",
+                "${env:CUDA_PATH}/include",
+                "${env:CUDA_PATH}/include/cccl"
             ],
             "defines": [
                 "_WIN32",
@@ -35,7 +35,7 @@
                 "WIN32_LEAN_AND_MEAN",
                 "NOMINMAX"
             ],
-            "compilerPath": "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe",
+            "compilerPath": "cl.exe",
             "cStandard": "c17",
             "cppStandard": "c++20",
             "intelliSenseMode": "windows-msvc-x64"

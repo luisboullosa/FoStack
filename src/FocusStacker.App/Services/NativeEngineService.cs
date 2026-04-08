@@ -12,7 +12,7 @@ public sealed class NativeEngineService
 {
     private const string NativeLibraryName = "FocusStacker.Native.dll";
     private const string CuviPathVariable = "CUVI_PATH";
-    private const string CuviBinSubdirectory = @"D:\Development\Tools\cuvi\2.0.2.windows.x64\bin";
+    private const string CuviRootVariable = "CUVI_ROOT";
     private const int CuviMaxInputDimension = 1000;
 
     public RuntimeEstimate EstimateRuntime(FocusStackJob job)
@@ -67,11 +67,11 @@ public sealed class NativeEngineService
         EnsureCuviOnPath();
         var nativePath = GetNativeEnginePath();
         var present = File.Exists(nativePath);
-        var cuviPath = Environment.GetEnvironmentVariable(CuviPathVariable);
+        var cuviPath = GetConfiguredCuviBinDirectory();
         var version = TryGetNativeVersion();
         var cuviState = string.IsNullOrWhiteSpace(cuviPath)
-            ? "CUVI_PATH is not set yet."
-            : $"CUVI_PATH={cuviPath}";
+            ? "CUVI runtime path is not configured. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root when using the CUVI backend."
+            : $"CUVI runtime path: {cuviPath}";
 
         return new EngineDiagnostics
         {
@@ -305,13 +305,36 @@ public sealed class NativeEngineService
     /// </summary>
     private static void EnsureCuviOnPath()
     {
-        var currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        if (currentPath.Contains(CuviBinSubdirectory, StringComparison.OrdinalIgnoreCase))
+        var cuviBinSubdirectory = GetConfiguredCuviBinDirectory();
+        if (string.IsNullOrWhiteSpace(cuviBinSubdirectory))
         {
             return;
         }
 
-        Environment.SetEnvironmentVariable("PATH", CuviBinSubdirectory + ";" + currentPath);
+        var currentPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        if (currentPath.Contains(cuviBinSubdirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        Environment.SetEnvironmentVariable("PATH", cuviBinSubdirectory + ";" + currentPath);
+    }
+
+    private static string? GetConfiguredCuviBinDirectory()
+    {
+        var configuredBin = Environment.GetEnvironmentVariable(CuviPathVariable);
+        if (!string.IsNullOrWhiteSpace(configuredBin))
+        {
+            return configuredBin;
+        }
+
+        var configuredRoot = Environment.GetEnvironmentVariable(CuviRootVariable);
+        if (!string.IsNullOrWhiteSpace(configuredRoot))
+        {
+            return Path.Combine(configuredRoot, "bin");
+        }
+
+        return null;
     }
 
     private static async Task<string> WriteManifestAsync(FocusStackJob job, CancellationToken cancellationToken)

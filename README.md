@@ -1,48 +1,119 @@
 # FoStack
 
-FoStack is a Windows focus stacking prototype with a WPF desktop shell and a native C++ engine boundary intended for CUVI integration.
+FoStack is a Windows focus stacking application with a WPF desktop UI, shared .NET contracts, and a native C++ backend that can be built in two modes:
 
-## Current scope
+- `CUSTOM`: a CUDA + NPP Laplacian-pyramid focus-stacking pipeline implemented in this repo
+- `CUVI`: a CUVI-backed native pipeline for comparison, benchmarking, and evaluation
 
-- WPF desktop shell for loading image stacks and configuring a merge job.
-- TIFF and DNG are the preferred v1 inputs.
-- NEF is treated as a Lightroom-assisted workflow for v1: convert to DNG or TIFF before stacking.
-- Output choices are 16-bit TIFF and JPG.
-- Runtime estimates are available now through a managed fallback and a native stub entry point.
-- The native DLL boundary is scaffolded but the actual CUVI pipeline is still a placeholder.
+## Current implementation
 
-## Project layout
+- WPF desktop UI for loading image stacks, configuring merge options, and launching native processing
+- Input stack management with validation for TIFF, DNG, and TIFF-derived workflows
+- Output selection for TIFF and JPG
+- Native diagnostics and runtime estimation in the UI
+- Side-by-side comparison panel showing a selected input frame against the stacked result after a successful merge
+- Custom native backend with GPU upload/download, Gaussian/Laplacian pyramids, weighted accumulation fusion, and WIC-based TIFF/JPG export
+- CUVI native backend with optional ECC alignment, CUVI focus stacking, and export for comparison against the custom implementation
+- Test scripts for smoke, quality, performance, backend comparison, and Ollama-based visual evaluation
 
-- `src/FocusStacker.App`: WPF UI.
-- `src/FocusStacker.Core`: shared contracts and job models.
-- `src/FocusStacker.Native`: C++ DLL stub with the future CUVI integration points.
-- `docs/workflow.md`: end-user workflow assumptions.
-- `docs/performance.md`: performance and estimation notes.
+## Input and output policy
 
-## Build
+- Preferred v1 inputs: `.dng`, `.tif`, `.tiff`
+- NEF workflow: convert to DNG or TIFF before stacking
+- Output formats: 16-bit TIFF or JPG selected in the UI
 
-### Managed app
+## Dependencies
+
+See [docs/dependencies.md](docs/dependencies.md) for the full dependency matrix.
+
+In short:
+
+- Required for all development: .NET 8 SDK, CMake, Visual Studio 2022 Build Tools with C++
+- Required for the custom backend: NVIDIA CUDA Toolkit and a CUDA-capable GPU
+- Optional for the CUVI backend: a local CUVI SDK install configured via `CUVI_ROOT` and `CUVI_PATH`
+- Optional for evaluation tooling: PowerShell 7, Ollama, ImageMagick, and local image sets under `tests/images/`
+
+## Build and run
+
+### Build the managed solution
 
 ```powershell
-& 'C:\Program Files\dotnet\dotnet.exe' build .\FocusStacker.sln
+dotnet build .\FocusStacker.sln
 ```
 
-### Native stub
+### Build the custom backend
 
 ```powershell
-cmake -S .\src\FocusStacker.Native -B .\artifacts\native
-cmake --build .\artifacts\native --config Release
-Copy-Item .\artifacts\native\Release\FocusStacker.Native.dll .\src\FocusStacker.App\bin\Debug\net8.0-windows\ -Force
+cmake -S .\src\FocusStacker.Native -B .\artifacts\native-custom -DFS_BACKEND=CUSTOM
+cmake --build .\artifacts\native-custom --config Release
+Copy-Item .\artifacts\native-custom\Release\FocusStacker.Native.dll .\src\FocusStacker.App\bin\Debug\net8.0-windows\ -Force
 ```
 
-That copy step stages `FocusStacker.Native.dll` next to the WPF app executable so the UI can call into the native stub.
+### Build the CUVI backend
 
-## Next implementation steps
+Set the environment variables first:
 
-1. Replace the native stub with CUVI bootstrap, image loading, optional `findTransformECC` alignment, `focusStack`, and TIFF/JPG export.
-2. Extend validation to inspect image dimensions and bit depth before launch.
-3. Refine the estimate model using measured timings from the first aligned and unaligned sample runs.
+```powershell
+$env:CUVI_ROOT = 'C:\path\to\cuvi-sdk'
+$env:CUVI_PATH = 'C:\path\to\cuvi-sdk\bin'
+```
 
-## Debug launch
+Then build:
 
-Use the VS Code launch profile in `.vscode/launch.json` to build and run the WPF app with one command from Run and Debug.
+```powershell
+cmake -S .\src\FocusStacker.Native -B .\artifacts\native-cuvi -DFS_BACKEND=CUVI -DCUVI_ROOT=$env:CUVI_ROOT
+cmake --build .\artifacts\native-cuvi --config Release
+Copy-Item .\artifacts\native-cuvi\Release\FocusStacker.Native.dll .\src\FocusStacker.App\bin\Debug\net8.0-windows\ -Force
+Copy-Item (Join-Path $env:CUVI_PATH 'cuvi64_202.dll') .\src\FocusStacker.App\bin\Debug\net8.0-windows\ -Force
+```
+
+### Launch the app
+
+```powershell
+dotnet run --project .\src\FocusStacker.App\FocusStacker.App.csproj
+```
+
+Or use the VS Code tasks in [.vscode/tasks.json](.vscode/tasks.json).
+
+## Verification status
+
+- The solution currently builds successfully with `dotnet build .\FocusStacker.sln`
+- The custom native backend currently builds successfully with the CMake custom configuration
+- End-to-end smoke, quality, performance, and Ollama evaluation scripts require local test image sets under `tests/images/`
+- CUVI comparison and CUVI-backed tests additionally require a local CUVI SDK/runtime installation
+
+## Developer note: CUVI alignment
+
+CUVI-backed stacking is currently available for comparison and non-aligned execution, but CUVI alignment remains intentionally disabled in the main integration path.
+
+Reason:
+
+- a separate probe was added to isolate the vendor ECC path from the main stack flow
+- on the local `test1` dataset, multiple grayscale/ECC input modes crash inside the CUVI alignment call with an access violation
+- a float-converted probe mode avoids the crash but returns a normal CUVI "type not supported" error instead of producing a transform
+
+Current policy:
+
+- `CUVI` without alignment: supported
+- `CUVI` with alignment requested: falls back to safe unaligned stacking instead of crashing the process
+
+Related investigation tooling:
+
+- `tests/Test-CuviAlignmentProbe.ps1`
+- `tests/runner/Program.cs` via the `probe-align` command
+
+## Repository layout
+
+- `src/FocusStacker.App`: WPF UI and native host service
+- `src/FocusStacker.Core`: shared contracts and job models
+- `src/FocusStacker.Native`: native backends, image I/O, and CUDA pipeline code
+- `tests`: PowerShell-based test and evaluation scripts plus a small .NET test runner
+- `docs/workflow.md`: workflow and UI behavior notes
+- `docs/performance.md`: performance and estimate notes
+- `docs/dependencies.md`: build, runtime, and optional tool dependencies
+
+## Notes for publishing
+
+- The custom backend is implemented in-repo and can be built without CUVI
+- The CUVI SDK is proprietary and is intentionally not included in this repository
+- Local CUVI runtime binaries and local test images are ignored and should remain local-only unless you have redistribution rights

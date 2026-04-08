@@ -28,6 +28,30 @@ $runner     = "$root\tests\runner"
 $imagesRoot = "$root\tests\images"
 $ollamaUrl  = "http://localhost:11434/api/generate"
 
+function Resolve-CuviBinPath {
+    if ($env:CUVI_PATH -and (Test-Path $env:CUVI_PATH)) {
+        return $env:CUVI_PATH
+    }
+
+    if ($env:CUVI_ROOT) {
+        $candidate = Join-Path $env:CUVI_ROOT "bin"
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Stage-CuviRuntime([string]$destinationDir) {
+    $cuviBin = Resolve-CuviBinPath
+    if (-not $cuviBin) { Write-Error "CUVI runtime not found. Set CUVI_PATH or CUVI_ROOT."; return }
+    $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
+    if (-not (Test-Path $cuviDll)) { Write-Error "CUVI runtime DLL not found at $cuviDll."; return }
+    $env:PATH = "$cuviBin;$env:PATH"
+    Copy-Item $cuviDll -Destination $destinationDir -Force
+}
+
 # -----------------------------------------------------------------------
 #  Helpers (shared patterns from other test scripts)
 # -----------------------------------------------------------------------
@@ -37,6 +61,10 @@ function Get-TestImages($path) {
 }
 
 function Get-ImageSets {
+    if (-not (Test-Path $imagesRoot)) {
+        return @()
+    }
+
     $sets = @()
     $subdirs = Get-ChildItem $imagesRoot -Directory
     foreach ($dir in $subdirs) {
@@ -274,8 +302,7 @@ foreach ($set in $imageSets) {
         Copy-Item $dllSrc -Destination $runnerBin -Force
 
         if ($be -eq "CUVI") {
-            $env:PATH = "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin;" + $env:PATH
-            Copy-Item "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin\cuvi64_202.dll" -Destination $runnerBin -Force
+            Stage-CuviRuntime $runnerBin
         }
 
         $tiffOut = "$evalOut\eval_${be}_$($set.Name).tif"

@@ -86,6 +86,132 @@ namespace
         auto s = cuvi::getStatusString(st);
         return std::wstring(s.begin(), s.end());
     }
+
+    std::wstring cuvi_type_string(CuviType type)
+    {
+        switch (type)
+        {
+        case CUVI_8UC1: return L"CUVI_8UC1";
+        case CUVI_8UC3: return L"CUVI_8UC3";
+        case CUVI_16UC1: return L"CUVI_16UC1";
+        case CUVI_16UC3: return L"CUVI_16UC3";
+        case CUVI_32FC1: return L"CUVI_32FC1";
+        case CUVI_32FC3: return L"CUVI_32FC3";
+        default: return L"type=" + std::to_wstring(static_cast<int>(type));
+        }
+    }
+
+    CuviStatus load_probe_alignment_images(const std::string& referencePath,
+                                           const std::string& inputPath,
+                                           const int probeMode,
+                                           CuviImage& referenceColor,
+                                           CuviImage& inputColor,
+                                           CuviImage& referenceAlignment,
+                                           CuviImage& inputAlignment,
+                                           std::wstring& detail)
+    {
+        auto status = referenceColor.create(referencePath, CUVI_LOAD_IMAGE_COLOR);
+        if (status != CUVI_SUCCESS)
+        {
+            detail = L"Failed to load reference color image: " + cuvi_status_string(status);
+            return status;
+        }
+
+        status = inputColor.create(inputPath, CUVI_LOAD_IMAGE_COLOR);
+        if (status != CUVI_SUCCESS)
+        {
+            detail = L"Failed to load input color image: " + cuvi_status_string(status);
+            return status;
+        }
+
+        switch (probeMode)
+        {
+        case 0:
+            status = cuvi::colorOperations::rgb2gray(referenceColor, referenceAlignment);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"rgb2gray(reference) failed: " + cuvi_status_string(status);
+                return status;
+            }
+            status = cuvi::colorOperations::rgb2gray(inputColor, inputAlignment);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"rgb2gray(input) failed: " + cuvi_status_string(status);
+                return status;
+            }
+            detail = L"mode=0 color->rgb2gray";
+            return CUVI_SUCCESS;
+
+        case 1:
+            status = referenceAlignment.create(referencePath, CUVI_LOAD_IMAGE_GRAYSCALE);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"Load reference grayscale failed: " + cuvi_status_string(status);
+                return status;
+            }
+            status = inputAlignment.create(inputPath, CUVI_LOAD_IMAGE_GRAYSCALE);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"Load input grayscale failed: " + cuvi_status_string(status);
+                return status;
+            }
+            detail = L"mode=1 direct grayscale 8-bit";
+            return CUVI_SUCCESS;
+
+        case 2:
+            status = referenceAlignment.create(referencePath, CUVI_LOAD_IMAGE_GRAYSCALE_KEEP_DEPTH);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"Load reference grayscale keep-depth failed: " + cuvi_status_string(status);
+                return status;
+            }
+            status = inputAlignment.create(inputPath, CUVI_LOAD_IMAGE_GRAYSCALE_KEEP_DEPTH);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"Load input grayscale keep-depth failed: " + cuvi_status_string(status);
+                return status;
+            }
+            detail = L"mode=2 direct grayscale keep-depth";
+            return CUVI_SUCCESS;
+
+        case 3:
+        {
+            CuviImage referenceGray;
+            CuviImage inputGray;
+            status = cuvi::colorOperations::rgb2gray(referenceColor, referenceGray);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"rgb2gray(reference) failed: " + cuvi_status_string(status);
+                return status;
+            }
+            status = cuvi::colorOperations::rgb2gray(inputColor, inputGray);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"rgb2gray(input) failed: " + cuvi_status_string(status);
+                return status;
+            }
+            status = referenceGray.convertTo(referenceAlignment, CUVI_32FC1);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"convertTo(reference, CUVI_32FC1) failed: " + cuvi_status_string(status);
+                return status;
+            }
+            status = inputGray.convertTo(inputAlignment, CUVI_32FC1);
+            if (status != CUVI_SUCCESS)
+            {
+                detail = L"convertTo(input, CUVI_32FC1) failed: " + cuvi_status_string(status);
+                return status;
+            }
+            detail = L"mode=3 color->rgb2gray->32FC1";
+            return CUVI_SUCCESS;
+        }
+
+        default:
+            detail = L"Unsupported probe mode: " + std::to_wstring(probeMode);
+            return CUVI_INVALID_ARG_ERROR;
+        }
+    }
+
 }
 
 int FsEstimateRuntime(const FsEstimateRequest* request, FsEstimateResult* result)
@@ -209,54 +335,10 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, const int
     }
 
     // --- Optional ECC alignment -------------------------------------------
-    if (wants_align)
-    {
-        // Convert reference image to grayscale for ECC.
-        CuviImage gray_ref;
-        CuviStatus st = cuvi::colorOperations::rgb2gray(images[0], gray_ref);
-        if (st != CUVI_SUCCESS)
-        {
-            copy_message(L"Failed to convert reference image to grayscale for alignment: " + cuvi_status_string(st), errorBuffer, errorBufferChars);
-            return FsResultAlignmentFailed;
-        }
-
-        for (int i = 1; i < n; ++i)
-        {
-            CuviImage gray_cur;
-            st = cuvi::colorOperations::rgb2gray(images[i], gray_cur);
-            if (st != CUVI_SUCCESS)
-            {
-                copy_message(L"Failed to convert image " + std::to_wstring(i + 1) + L" to grayscale for alignment: " + cuvi_status_string(st), errorBuffer, errorBufferChars);
-                return FsResultAlignmentFailed;
-            }
-
-            // Initialize transform as identity.
-            Cuvi64f transform[2][3] = {
-                { 1.0, 0.0, 0.0 },
-                { 0.0, 1.0, 0.0 }
-            };
-
-            st = cuvi::computerVision::findTransformECC(gray_ref, gray_cur, transform, 50, 0.001);
-            if (st != CUVI_SUCCESS)
-            {
-                // Alignment failure is non-fatal: skip alignment for this pair
-                // and proceed with the original unaligned image.
-                continue;
-            }
-
-            // Warp the color image using the computed affine transform.
-            CuviImage warped;
-            warped.create(ref_w, ref_h, images[i].depth(), images[i].channels());
-            st = cuvi::geometryTransforms::warpAffine(images[i], warped, transform);
-            if (st != CUVI_SUCCESS)
-            {
-                // Non-fatal: keep the unwarped image.
-                continue;
-            }
-
-            images[i] = warped;
-        }
-    }
+    // CUVI alignment is currently disabled in this integration path because
+    // repeated ECC/warp calls can crash inside the vendor library for some
+    // otherwise valid image sets. When alignment is requested, we currently
+    // fall back to safe unaligned stacking instead of crashing the process.
 
     // --- Focus stack -------------------------------------------------------
     CuviImage stacked;
@@ -297,7 +379,98 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, const int
         }
     }
 
-    copy_message(L"Focus stack completed successfully.", errorBuffer, errorBufferChars);
+    if (wants_align)
+    {
+        copy_message(L"Focus stack completed successfully. Alignment was skipped because the current CUVI ECC path is unstable in this integration.", errorBuffer, errorBufferChars);
+    }
+    else
+    {
+        copy_message(L"Focus stack completed successfully.", errorBuffer, errorBufferChars);
+    }
+    return FsResultSuccess;
+}
+
+int FsProbeAlignment(const wchar_t* referenceImagePath,
+                    const wchar_t* inputImagePath,
+                    int probeMode,
+                    wchar_t* errorBuffer,
+                    int errorBufferChars)
+{
+    if (referenceImagePath == nullptr || inputImagePath == nullptr)
+    {
+        copy_message(L"Reference and input image paths are required.", errorBuffer, errorBufferChars);
+        return FsResultInvalidArgument;
+    }
+
+    if (cuvi::device::getCurentDevice() < 0)
+    {
+        copy_message(L"No supported CUDA GPU was detected.", errorBuffer, errorBufferChars);
+        return FsResultGpuNotAvailable;
+    }
+
+    const auto referencePath = to_narrow(referenceImagePath);
+    const auto inputPath = to_narrow(inputImagePath);
+
+    CuviImage referenceColor;
+    CuviImage inputColor;
+    CuviImage referenceAlignment;
+    CuviImage inputAlignment;
+    std::wstring detail;
+
+    auto status = load_probe_alignment_images(referencePath,
+                                             inputPath,
+                                             probeMode,
+                                             referenceColor,
+                                             inputColor,
+                                             referenceAlignment,
+                                             inputAlignment,
+                                             detail);
+    if (status != CUVI_SUCCESS)
+    {
+        copy_message(detail, errorBuffer, errorBufferChars);
+        return FsResultAlignmentFailed;
+    }
+
+    Cuvi64f transform[2][3] = {
+        { 1.0, 0.0, 0.0 },
+        { 0.0, 1.0, 0.0 }
+    };
+
+    status = cuvi::computerVision::findTransformECC(referenceAlignment, inputAlignment, transform, 50, 0.001);
+    if (status != CUVI_SUCCESS)
+    {
+        copy_message(detail +
+            L" | refAlign=" + cuvi_type_string(referenceAlignment.type()) +
+            L" | inputAlign=" + cuvi_type_string(inputAlignment.type()) +
+            L" | ecc=" + cuvi_status_string(status),
+            errorBuffer,
+            errorBufferChars);
+        return FsResultAlignmentFailed;
+    }
+
+    CuviImage warped;
+    status = warped.create(referenceColor.width(), referenceColor.height(), inputColor.depth(), inputColor.channels());
+    if (status != CUVI_SUCCESS)
+    {
+        copy_message(detail + L" | warp alloc failed: " + cuvi_status_string(status), errorBuffer, errorBufferChars);
+        return FsResultAlignmentFailed;
+    }
+
+    status = cuvi::geometryTransforms::warpAffine(inputColor, warped, transform);
+    if (status != CUVI_SUCCESS)
+    {
+        copy_message(detail + L" | warp=" + cuvi_status_string(status), errorBuffer, errorBufferChars);
+        return FsResultAlignmentFailed;
+    }
+
+    std::wstring transformSummary =
+        L"ok | " + detail +
+        L" | refAlign=" + cuvi_type_string(referenceAlignment.type()) +
+        L" | inputAlign=" + cuvi_type_string(inputAlignment.type()) +
+        L" | transform=[" +
+        std::to_wstring(transform[0][0]) + L", " + std::to_wstring(transform[0][1]) + L", " + std::to_wstring(transform[0][2]) + L"; " +
+        std::to_wstring(transform[1][0]) + L", " + std::to_wstring(transform[1][1]) + L", " + std::to_wstring(transform[1][2]) + L"]";
+    copy_message(transformSummary, errorBuffer, errorBufferChars);
     return FsResultSuccess;
 }
 

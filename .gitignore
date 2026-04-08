@@ -28,3 +28,10 @@ tests/images/
 tests/output/
 tests/runner/bin/
 tests/runner/obj/
+
+# Proprietary/local SDKs and runtime drops
+**/cuvi64_202.dll
+**/cuvi64_202.lib
+vendor/cuvi/
+third_party/cuvi/
+external/cuvi/

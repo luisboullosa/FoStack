@@ -17,7 +17,7 @@
     Whether to enable alignment before stacking.
 
 .EXAMPLE
-    .\Compare-Backends.ps1 -InputDir D:\Photos\stack-test -OutputDir D:\temp\compare
+    .\Compare-Backends.ps1 -InputDir .\tests\images\test1 -OutputDir .\artifacts\compare
 #>
 param(
     [Parameter(Mandatory)][string]$InputDir,
@@ -28,11 +28,45 @@ param(
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
+function Resolve-CuviBinPath {
+    if ($env:CUVI_PATH -and (Test-Path $env:CUVI_PATH)) {
+        return $env:CUVI_PATH
+    }
+
+    if ($env:CUVI_ROOT) {
+        $candidate = Join-Path $env:CUVI_ROOT "bin"
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Stage-CuviRuntime([string]$destinationDir) {
+    $cuviBin = Resolve-CuviBinPath
+    if (-not $cuviBin) {
+        Write-Error "CUVI runtime not found. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root."
+        return
+    }
+
+    $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
+    if (-not (Test-Path $cuviDll)) {
+        Write-Error "CUVI runtime DLL not found at $cuviDll."
+        return
+    }
+
+    $env:PATH = "$cuviBin;$env:PATH"
+    Copy-Item $cuviDll $destinationDir -Force
+}
+
 # ---------------------------------------------------------------------------
 #  Build both backends
 # ---------------------------------------------------------------------------
 Write-Host "`n=== Building CUVI backend ===" -ForegroundColor Cyan
-cmake -S "$root\src\FocusStacker.Native" -B "$root\artifacts\native-cuvi" -DFS_BACKEND=CUVI 2>&1 | Out-Null
+$cuviRoot = $env:CUVI_ROOT
+if ([string]::IsNullOrWhiteSpace($cuviRoot)) { Write-Error "Set CUVI_ROOT to the CUVI SDK install root before running this comparison."; return }
+cmake -S "$root\src\FocusStacker.Native" -B "$root\artifacts\native-cuvi" -DFS_BACKEND=CUVI -DCUVI_ROOT="$cuviRoot" 2>&1 | Out-Null
 cmake --build "$root\artifacts\native-cuvi" --config Release 2>&1 | Out-Null
 $cuviDll = "$root\artifacts\native-cuvi\Release\FocusStacker.Native.dll"
 if (-not (Test-Path $cuviDll)) { Write-Error "CUVI backend build failed."; return }
@@ -136,7 +170,7 @@ if (-not (Test-Path $runnerExe)) { Write-Error "Failed to compile comparison run
 Write-Host "`n=== Running CUVI backend ===" -ForegroundColor Yellow
 
 # Add CUVI bin to PATH
-$env:PATH = "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin;" + $env:PATH
+Stage-CuviRuntime "$runnerDir\bin\Release\net8.0\"
 Copy-Item $cuviDll $runnerDir\bin\Release\net8.0\ -Force
 
 $cuviOutput = & $runnerExe $manifestCuviPath 2>&1

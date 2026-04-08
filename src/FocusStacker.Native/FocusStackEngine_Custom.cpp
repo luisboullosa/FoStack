@@ -440,3 +440,16 @@ int FsBenchmarkRun(const wchar_t* manifestPath,
 
     return result;
 }
+
+int FsProbeAlignment(const wchar_t* referenceImagePath,
+                    const wchar_t* inputImagePath,
+                    int probeMode,
+                    wchar_t* errorBuffer,
+                    int errorBufferChars)
+{
+    (void)referenceImagePath;
+    (void)inputImagePath;
+    (void)probeMode;
+    copy_message(L"Alignment probing is only implemented for the CUVI backend.", errorBuffer, errorBufferChars);
+    return FsResultNotImplemented;
+}
