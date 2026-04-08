@@ -43,7 +43,7 @@ function Resolve-CuviBinPath {
     return $null
 }
 
-function Stage-CuviRuntime([string]$destinationDir) {
+function Copy-CuviRuntime([string]$destinationDir) {
     $cuviBin = Resolve-CuviBinPath
     if (-not $cuviBin) {
         Write-Error "CUVI runtime not found. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root."
@@ -146,7 +146,6 @@ New-Item -ItemType Directory -Path $runnerDir -Force | Out-Null
 $compareCs | Set-Content (Join-Path $runnerDir "CompareRunner.cs") -Encoding utf8
 
 # Compile inline harness
-$csc = "dotnet-script"  # Fallback: compile as single-file
 $runnerCsproj = @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -170,7 +169,7 @@ if (-not (Test-Path $runnerExe)) { Write-Error "Failed to compile comparison run
 Write-Host "`n=== Running CUVI backend ===" -ForegroundColor Yellow
 
 # Add CUVI bin to PATH
-Stage-CuviRuntime "$runnerDir\bin\Release\net8.0\"
+Copy-CuviRuntime "$runnerDir\bin\Release\net8.0\"
 Copy-Item $cuviDll $runnerDir\bin\Release\net8.0\ -Force
 
 $cuviOutput = & $runnerExe $manifestCuviPath 2>&1

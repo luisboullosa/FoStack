@@ -77,14 +77,14 @@ Write-Host "Image set: $ImageDir" -ForegroundColor Cyan
 
 for ($pairIndex = 0; $pairIndex -lt $pairsToRun; $pairIndex++) {
     $reference = $images[$pairIndex].FullName
-    $input = $images[$pairIndex + 1].FullName
+    $inputImage = $images[$pairIndex + 1].FullName
 
-    Write-Host "`nPair $($pairIndex + 1): $(Split-Path $reference -Leaf) vs $(Split-Path $input -Leaf)" -ForegroundColor Cyan
+    Write-Host "`nPair $($pairIndex + 1): $(Split-Path $reference -Leaf) vs $(Split-Path $inputImage -Leaf)" -ForegroundColor Cyan
 
     foreach ($mode in $modes) {
         Write-Host -NoNewline "  Mode $($mode.Mode) [$($mode.Name)] ... "
         try {
-            $output = & $runnerExe probe-align $reference $input $mode.Mode --max-dimension 1000 2>&1 | ForEach-Object { "$_" }
+            $output = & $runnerExe probe-align $reference $inputImage $mode.Mode --max-dimension 1000 2>&1 | ForEach-Object { "$_" }
             $exitCode = $LASTEXITCODE
         } catch {
             $output = @("$_")

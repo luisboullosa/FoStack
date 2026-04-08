@@ -4,7 +4,6 @@
             "name": "Win64-Custom",
             "includePath": [
                 "${workspaceFolder}/src/FocusStacker.Native",
-                "${env:CUVI_ROOT}/include",
                 "${env:CUDA_PATH}/include",
                 "${env:CUDA_PATH}/include/cccl"
             ],
