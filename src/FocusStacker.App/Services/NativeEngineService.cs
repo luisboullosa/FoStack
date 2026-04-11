@@ -15,6 +15,8 @@ public sealed class NativeEngineService
     private const string CuviRootVariable = "CUVI_ROOT";
     private const int CuviMaxInputDimension = 1000;
 
+    public bool CuviIntegrationEnabled { get; set; } = true;
+
     public RuntimeEstimate EstimateRuntime(FocusStackJob job)
     {
         EnsureCuviOnPath();
@@ -69,9 +71,11 @@ public sealed class NativeEngineService
         var present = File.Exists(nativePath);
         var cuviPath = GetConfiguredCuviBinDirectory();
         var version = TryGetNativeVersion();
-        var cuviState = string.IsNullOrWhiteSpace(cuviPath)
-            ? "CUVI runtime path is not configured. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root when using the CUVI backend."
-            : $"CUVI runtime path: {cuviPath}";
+        var cuviState = !CuviIntegrationEnabled
+            ? "CUVI runtime checks are disabled in app settings."
+            : string.IsNullOrWhiteSpace(cuviPath)
+                ? "CUVI runtime path is not configured. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root when using the CUVI backend."
+                : $"CUVI runtime path: {cuviPath}";
 
         return new EngineDiagnostics
         {
@@ -206,6 +210,32 @@ public sealed class NativeEngineService
         }
     }
 
+    public IntegrationStatus GetCuviStatus()
+    {
+        var cuviBin = GetConfiguredCuviBinDirectory();
+        var cuviDll = string.IsNullOrWhiteSpace(cuviBin) ? null : Path.Combine(cuviBin, "cuvi64_202.dll");
+        var available = !string.IsNullOrWhiteSpace(cuviDll) && File.Exists(cuviDll);
+
+        var detail = available
+            ? $"CUVI runtime DLL found at {cuviDll}. Backend selection still depends on the native DLL staged next to the app."
+            : "CUVI runtime DLL was not found. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root.";
+
+        if (!CuviIntegrationEnabled)
+        {
+            detail = "CUVI integration is disabled in app settings. " + detail;
+        }
+
+        return new IntegrationStatus
+        {
+            Available = available,
+            Enabled = CuviIntegrationEnabled,
+            Summary = available
+                ? (CuviIntegrationEnabled ? "Available and enabled" : "Available but disabled")
+                : (CuviIntegrationEnabled ? "Unavailable" : "Unavailable and disabled"),
+            Detail = detail,
+        };
+    }
+
     private static async Task<PreparedJob> PrepareJobForNativeProcessingAsync(FocusStackJob job, CancellationToken cancellationToken)
     {
         if (!IsCuviBackend())
@@ -255,6 +285,7 @@ public sealed class NativeEngineService
             OutputFormat = job.OutputFormat,
             AlignBeforeStack = job.AlignBeforeStack,
             TotalInputBytes = preparedInputs.Sum(path => new FileInfo(path).Length),
+            CustomSettings = job.CustomSettings,
         };
 
         return new PreparedJob(preparedJob, tempInputDirectory, resizedImageCount);
@@ -303,8 +334,13 @@ public sealed class NativeEngineService
     /// cuvi64_202.dll and its CUDA/OpenCV dependencies can be located at
     /// runtime when FocusStacker.Native.dll is loaded.
     /// </summary>
-    private static void EnsureCuviOnPath()
+    private void EnsureCuviOnPath()
     {
+        if (!CuviIntegrationEnabled)
+        {
+            return;
+        }
+
         var cuviBinSubdirectory = GetConfiguredCuviBinDirectory();
         if (string.IsNullOrWhiteSpace(cuviBinSubdirectory))
         {
@@ -346,6 +382,14 @@ public sealed class NativeEngineService
             outputFormat = job.OutputFormat.ToString(),
             alignBeforeStack = job.AlignBeforeStack,
             totalInputBytes = job.TotalInputBytes,
+            customSettings = new
+            {
+                energyRadius = job.CustomSettings.EnergyRadius,
+                blendExponent = job.CustomSettings.BlendExponent,
+                useStackOrderDepthPrior = job.CustomSettings.UseStackOrderDepthPrior,
+                stackOrderDirection = job.CustomSettings.StackOrderDirection.ToString(),
+                depthPriorStrength = job.CustomSettings.DepthPriorStrength,
+            },
         };
 
         var manifestPath = Path.Combine(Path.GetTempPath(), $"fostack-job-{Guid.NewGuid():N}.json");

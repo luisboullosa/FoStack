@@ -3,6 +3,7 @@
 #include "GpuPipeline.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
@@ -77,6 +78,53 @@ namespace
             paths.push_back((*it)[1].str());
         }
         return paths;
+    }
+
+    int extract_int_or_default(const std::wstring& src, const std::wstring& key, int defaultValue)
+    {
+        auto value = extract_value(src, std::wregex(L"\"" + key + L"\"\\s*:\\s*(-?\\d+)", std::regex::icase));
+        if (value.empty()) return defaultValue;
+        try { return std::stoi(value); } catch (...) { return defaultValue; }
+    }
+
+    float extract_float_or_default(const std::wstring& src, const std::wstring& key, float defaultValue)
+    {
+        auto value = extract_value(src, std::wregex(L"\"" + key + L"\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)", std::regex::icase));
+        if (value.empty()) return defaultValue;
+        try { return std::stof(value); } catch (...) { return defaultValue; }
+    }
+
+    bool extract_bool_or_default(const std::wstring& src, const std::wstring& key, bool defaultValue)
+    {
+        auto value = extract_value(src, std::wregex(L"\"" + key + L"\"\\s*:\\s*(true|false)", std::regex::icase));
+        if (value.empty()) return defaultValue;
+        return _wcsicmp(value.c_str(), L"true") == 0;
+    }
+
+    std::wstring extract_string_or_default(const std::wstring& src, const std::wstring& key, const std::wstring& defaultValue)
+    {
+        auto value = extract_value(src, std::wregex(L"\"" + key + L"\"\\s*:\\s*\"([^\"]+)\"", std::regex::icase));
+        return value.empty() ? defaultValue : value;
+    }
+
+    float compute_stack_order_prior_weight(int imageIndex,
+                                           int imageCount,
+                                           int level,
+                                           int numLevels,
+                                           bool enabled,
+                                           bool nearToFar,
+                                           float strength)
+    {
+        if (!enabled || imageCount <= 1 || strength <= 0.0f || level >= numLevels)
+        {
+            return 1.0f;
+        }
+
+        float normalizedIndex = static_cast<float>(imageIndex) / static_cast<float>(imageCount - 1);
+        float orderPosition = nearToFar ? normalizedIndex : (1.0f - normalizedIndex);
+        float fineLevelFactor = 1.0f - (static_cast<float>(level) / static_cast<float>(std::max(numLevels, 1)));
+        fineLevelFactor *= fineLevelFactor;
+        return std::exp(-strength * fineLevelFactor * orderPosition);
     }
 
     // -----------------------------------------------------------------------
@@ -231,6 +279,12 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int error
     }
 
     bool wants_jpg = (output_fmt == L"Jpg");
+    const int kEnergyRadius = std::clamp(extract_int_or_default(manifest, L"energyRadius", 7), 1, 15);
+    const float kBlendExponent = std::clamp(extract_float_or_default(manifest, L"blendExponent", 6.0f), 0.5f, 20.0f);
+    const bool kUseStackOrderDepthPrior = extract_bool_or_default(manifest, L"useStackOrderDepthPrior", false);
+    const std::wstring depthDirection = extract_string_or_default(manifest, L"stackOrderDirection", L"NearToFar");
+    const bool kNearToFarOrder = _wcsicmp(depthDirection.c_str(), L"FarToNear") != 0;
+    const float kDepthPriorStrength = std::clamp(extract_float_or_default(manifest, L"depthPriorStrength", 1.5f), 0.0f, 8.0f);
 
     // --- GPU check ---------------------------------------------------------
     int deviceCount = 0;
@@ -291,8 +345,6 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int error
 
     // --- Laplacian pyramid focus stacking ----------------------------------
     int numLevels = computeNumLevels(refW, refH);
-    const int kEnergyRadius = 7;  // Window radius for focus energy (15x15 window)
-    const float kBlendExponent = 6.0f;  // Higher = sharper selection (6 gives good blend)
 
     // Allocate accumulators for weighted fusion: accum = sum(w * laplacian), sumW = sum(w).
     std::vector<GpuLevel> accumLaplacian(numLevels + 1);
@@ -337,7 +389,8 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int error
             cudaMalloc(&candEnergy, levelPixels * sizeof(float));
             gpuComputeFocusEnergy(laplacian[l], candEnergy, kEnergyRadius);
             float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
-            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], laplacian[l], candEnergy, levelExponent);
+            float priorWeight = compute_stack_order_prior_weight(0, n, l, numLevels, kUseStackOrderDepthPrior, kNearToFarOrder, kDepthPriorStrength);
+            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], laplacian[l], candEnergy, levelExponent, priorWeight);
             cudaFree(candEnergy);
             laplacian[l].free();
         }
@@ -367,7 +420,8 @@ int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int error
 
             gpuComputeFocusEnergy(lPyr[l], candEnergy, kEnergyRadius);
             float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
-            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], lPyr[l], candEnergy, levelExponent);
+            float priorWeight = compute_stack_order_prior_weight(i, n, l, numLevels, kUseStackOrderDepthPrior, kNearToFarOrder, kDepthPriorStrength);
+            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], lPyr[l], candEnergy, levelExponent, priorWeight);
 
             cudaFree(candEnergy);
             lPyr[l].free();

@@ -27,10 +27,20 @@
 				"-NoProfile",
 				"-ExecutionPolicy",
 				"Bypass",
-				"-Command",
-				"$cuviRoot = $env:CUVI_ROOT; if ([string]::IsNullOrWhiteSpace($cuviRoot)) { throw 'Set CUVI_ROOT to the CUVI SDK install root before building the CUVI backend.' }; $cuviBin = if (-not [string]::IsNullOrWhiteSpace($env:CUVI_PATH)) { $env:CUVI_PATH } else { Join-Path $cuviRoot 'bin' }; $cuviDll = Join-Path $cuviBin 'cuvi64_202.dll'; if (-not (Test-Path $cuviDll)) { throw 'CUVI runtime DLL not found. Set CUVI_PATH to the CUVI bin directory or ensure CUVI_ROOT\\bin contains cuvi64_202.dll.' }; dotnet build .\\FocusStacker.sln; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake -S .\\src\\FocusStacker.Native -B .\\artifacts\\native-cuvi -DFS_BACKEND=CUVI -DCUVI_ROOT=$cuviRoot; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build .\\artifacts\\native-cuvi --config Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Copy-Item .\\artifacts\\native-cuvi\\Release\\FocusStacker.Native.dll .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force; Copy-Item $cuviDll .\\src\\FocusStacker.App\\bin\\Debug\\net8.0-windows\\ -Force"
+				"-File",
+				".\\scripts\\Build-CuviBackend.ps1"
 			],
 			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Build FoStack (All backends)",
+			"dependsOn": [
+				"Build FoStack (Custom backend)",
+				"Build FoStack (CUVI backend)"
+			],
+			"dependsOrder": "sequence",
 			"problemMatcher": [],
 			"group": "build"
 		},
@@ -38,7 +48,15 @@
 			"label": "Test: Smoke (Custom)",
 			"type": "shell",
 			"command": "powershell",
-			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Smoke.ps1", "-Backend", "CUSTOM"],
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-Smoke.ps1",
+				"-Backend",
+				"CUSTOM"
+			],
 			"problemMatcher": [],
 			"group": "test",
 			"dependsOn": "Build FoStack (Custom backend)"
@@ -47,7 +65,15 @@
 			"label": "Test: Smoke (CUVI)",
 			"type": "shell",
 			"command": "powershell",
-			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Smoke.ps1", "-Backend", "CUVI"],
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-Smoke.ps1",
+				"-Backend",
+				"CUVI"
+			],
 			"problemMatcher": [],
 			"group": "test",
 			"dependsOn": "Build FoStack (CUVI backend)"
@@ -56,7 +82,15 @@
 			"label": "Test: Quality (Custom)",
 			"type": "shell",
 			"command": "powershell",
-			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Quality.ps1", "-Backend", "CUSTOM"],
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-Quality.ps1",
+				"-Backend",
+				"CUSTOM"
+			],
 			"problemMatcher": [],
 			"group": "test",
 			"dependsOn": "Build FoStack (Custom backend)"
@@ -65,7 +99,15 @@
 			"label": "Test: Quality (CUVI)",
 			"type": "shell",
 			"command": "powershell",
-			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Quality.ps1", "-Backend", "CUVI"],
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-Quality.ps1",
+				"-Backend",
+				"CUVI"
+			],
 			"problemMatcher": [],
 			"group": "test",
 			"dependsOn": "Build FoStack (CUVI backend)"
@@ -74,7 +116,15 @@
 			"label": "Test: Performance (Custom)",
 			"type": "shell",
 			"command": "powershell",
-			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Performance.ps1", "-Backend", "CUSTOM"],
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-Performance.ps1",
+				"-Backend",
+				"CUSTOM"
+			],
 			"problemMatcher": [],
 			"group": "test",
 			"dependsOn": "Build FoStack (Custom backend)"
@@ -83,7 +133,15 @@
 			"label": "Test: Performance (CUVI)",
 			"type": "shell",
 			"command": "powershell",
-			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Performance.ps1", "-Backend", "CUVI"],
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-Performance.ps1",
+				"-Backend",
+				"CUVI"
+			],
 			"problemMatcher": [],
 			"group": "test",
 			"dependsOn": "Build FoStack (CUVI backend)"
@@ -92,10 +150,19 @@
 			"label": "Test: Compare Backends",
 			"type": "shell",
 			"command": "powershell",
-			"args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\tests\\Test-Compare.ps1"],
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-Compare.ps1"
+			],
 			"problemMatcher": [],
 			"group": "test",
-			"dependsOn": ["Build FoStack (CUVI backend)", "Build FoStack (Custom backend)"]
+			"dependsOn": [
+				"Build FoStack (CUVI backend)",
+				"Build FoStack (Custom backend)"
+			]
 		},
 		{
 			"label": "Launch FoStack (Custom backend)",
@@ -137,6 +204,56 @@
 				".\\tests\\Test-QualityEval.ps1"
 			],
 			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"panel": "new"
+			}
+		},
+		{
+			"label": "Test: Full Benchmark (llama.cpp)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-FullBenchmark.ps1",
+				"-EvalBaseUrl",
+				"http://127.0.0.1:8082/v1",
+				"-Model",
+				"minicpm-v:latest"
+			],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": [
+				"Build FoStack (Custom backend)",
+				"Build FoStack (CUVI backend)"
+			],
+			"dependsOrder": "sequence",
+			"presentation": {
+				"reveal": "always",
+				"panel": "new"
+			}
+		},
+		{
+			"label": "Test: Custom Tuning (llama.cpp)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\tests\\Test-CustomTuning.ps1",
+				"-EvalBaseUrl",
+				"http://127.0.0.1:8082/v1",
+				"-Model",
+				"minicpm-v:latest"
+			],
+			"problemMatcher": [],
+			"group": "test",
+			"dependsOn": "Build FoStack (Custom backend)",
 			"presentation": {
 				"reveal": "always",
 				"panel": "new"

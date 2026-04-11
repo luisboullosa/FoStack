@@ -19,6 +19,7 @@ $root     = Split-Path $PSScriptRoot -Parent
 $testOut  = "$root\tests\output"
 $runner   = "$root\tests\runner"
 $imagesRoot = "$root\tests\images"
+$benchmarkMaxDimension = 1000
 
 function Resolve-CuviBinPath {
     if ($env:CUVI_PATH -and (Test-Path $env:CUVI_PATH)) {
@@ -35,7 +36,7 @@ function Resolve-CuviBinPath {
     return $null
 }
 
-function Stage-CuviRuntime([string]$destinationDir) {
+function Add-CuviRuntime([string]$destinationDir) {
     $cuviBin = Resolve-CuviBinPath
     if (-not $cuviBin) { Write-Error "CUVI runtime not found. Set CUVI_PATH or CUVI_ROOT."; return }
     $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
@@ -87,7 +88,7 @@ if (-not (Test-Path $dllSrc)) { Write-Error "$Backend DLL not built." ; return }
 Copy-Item $dllSrc "$runnerBin\" -Force
 
 if ($Backend -eq "CUVI") {
-    Stage-CuviRuntime "$runnerBin\"
+    Add-CuviRuntime "$runnerBin\"
 }
 
 New-Item -ItemType Directory -Path $testOut -Force | Out-Null
@@ -108,11 +109,7 @@ function Invoke-Runner {
 function Get-RunnerArgs {
     param([string[]]$BaseArguments)
 
-    if ($Backend -eq "CUVI") {
-        return $BaseArguments + @("--max-dimension", "1000")
-    }
-
-    return $BaseArguments
+    return $BaseArguments + @("--max-dimension", "$benchmarkMaxDimension")
 }
 
 Write-Host "`n=== Quality Tests ($Backend) ===" -ForegroundColor Yellow
@@ -129,7 +126,7 @@ foreach ($set in $imageSets) {
     $result = Invoke-Runner (Get-RunnerArgs -BaseArguments @("smoke", $set.FullName, $outTif))
 
     if ($result.ExitCode -ne 0) {
-        Write-Host "    Stack: FAIL — $($result.Output)" -ForegroundColor Red
+        Write-Host "    Stack: FAIL - $($result.Output)" -ForegroundColor Red
         $fail++; continue
     }
 
@@ -141,7 +138,7 @@ foreach ($set in $imageSets) {
 
     $sizeKB = [math]::Round((Get-Item $outTif).Length / 1KB)
     if ($sizeKB -lt 10) {
-        Write-Host "    Output: FAIL (only ${sizeKB}KB — suspiciously small)" -ForegroundColor Red
+        Write-Host "    Output: FAIL (only ${sizeKB}KB - suspiciously small)" -ForegroundColor Red
         $fail++; continue
     }
 
@@ -158,7 +155,7 @@ foreach ($set in $imageSets) {
         Write-Host "    JPEG:   OK (${jpgKB}KB)" -ForegroundColor Green
         $pass++
     } else {
-        Write-Host "    JPEG:   FAIL — $($result.Output)" -ForegroundColor Red
+        Write-Host "    JPEG:   FAIL - $($result.Output)" -ForegroundColor Red
         $fail++
     }
 

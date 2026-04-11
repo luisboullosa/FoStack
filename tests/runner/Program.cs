@@ -32,7 +32,7 @@ static extern int FsProbeAlignment(string referenceImagePath, string inputImageP
 if (args.Length < 1)
 {
     Console.Error.WriteLine("Usage: TestRunner <command> [args...]");
-    Console.Error.WriteLine("Commands: version | estimate | smoke <inputDir> <output> [--align] [--max-dimension <px>] | benchmark <inputDir> <output> [--align] [--max-dimension <px>] | probe-align <referenceImage> <inputImage> <mode> [--max-dimension <px>]");
+    Console.Error.WriteLine("Commands: version | estimate | estimate-set <inputDir> [--align] [--max-dimension <px>] | smoke <inputDir> <output> [--align] [--max-dimension <px>] [--energy-radius <1-15>] [--blend-exponent <0.5-20>] [--use-stack-order-depth-prior] [--stack-order-direction <NearToFar|FarToNear>] [--depth-prior-strength <0-8>] | benchmark <inputDir> <output> [--align] [--max-dimension <px>] [--energy-radius <1-15>] [--blend-exponent <0.5-20>] [--use-stack-order-depth-prior] [--stack-order-direction <NearToFar|FarToNear>] [--depth-prior-strength <0-8>] | probe-align <referenceImage> <inputImage> <mode> [--max-dimension <px>]");
     return 1;
 }
 
@@ -44,6 +44,7 @@ try
     {
         "version"   => RunVersion(),
         "estimate"  => RunEstimate(),
+        "estimate-set" => RunEstimateSet(args),
         "smoke"     => RunSmoke(args),
         "benchmark" => RunBenchmark(args),
         "probe-align" => RunProbeAlign(args),
@@ -80,10 +81,51 @@ static int RunEstimate()
     return 0;
 }
 
+static int RunEstimateSet(string[] args)
+{
+    if (args.Length < 2) return Error("Usage: estimate-set <inputDir> [--align] [--max-dimension <px>]");
+
+    var images = CollectInputImages(args[1]);
+    if (images.Count < 2)
+    {
+        return Error($"Need >=2 images in {args[1]}, found {images.Count}");
+    }
+
+    string? resizedInputDirectory = null;
+    if (GetMaxDimension(args) is int maxDimension)
+    {
+        (images, resizedInputDirectory) = PrepareInputs(images, maxDimension);
+    }
+
+    try
+    {
+        var averageMegapixels = images
+            .Select(ReadDimensions)
+            .Average(dimensions => (dimensions.width * dimensions.height) / 1_000_000.0);
+
+        var request = new EstimateRequest
+        {
+            ImageCount = images.Count,
+            AlignImages = args.Contains("--align") ? 1 : 0,
+            AvgMpx100 = (int)Math.Round(averageMegapixels * 100, MidpointRounding.AwayFromZero)
+        };
+
+        int rc = FsEstimateRuntime(ref request, out var result);
+        if (rc != 0) return Error($"FsEstimateRuntime returned {rc}");
+
+        Console.WriteLine($"OK  estimate={result.EstimatedSeconds}s confidence={result.ConfidencePercent}% images={request.ImageCount} avgMpx={averageMegapixels:F2}");
+        return 0;
+    }
+    finally
+    {
+        TryDeleteDirectory(resizedInputDirectory);
+    }
+}
+
 static int RunSmoke(string[] args)
 {
     if (args.Length < 3) return Error("Usage: smoke <inputDir> <outputPath>");
-    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"), GetMaxDimension(args));
+    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"), GetMaxDimension(args), ParseCustomSettings(args));
     var errBuf = new StringBuilder(1024);
     int rc = FsRunFocusStack(manifest, errBuf, errBuf.Capacity);
     cleanup();
@@ -105,7 +147,7 @@ static int RunSmoke(string[] args)
 static int RunBenchmark(string[] args)
 {
     if (args.Length < 3) return Error("Usage: benchmark <inputDir> <outputPath> [--align]");
-    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"), GetMaxDimension(args));
+    var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"), GetMaxDimension(args), ParseCustomSettings(args));
     var errBuf = new StringBuilder(1024);
     int rc = FsBenchmarkRun(manifest, errBuf, errBuf.Capacity, out double ms);
     cleanup();
@@ -177,13 +219,92 @@ static int? GetMaxDimension(string[] args)
     return null;
 }
 
-static (string manifestPath, Action cleanup) WriteManifest(string inputDir, string outputPath, bool align, int? maxDimension)
+static int? GetIntOption(string[] args, string optionName)
 {
-    var images = Directory.GetFiles(inputDir)
+    for (var index = 0; index < args.Length - 1; index++)
+    {
+        if (!args[index].Equals(optionName, StringComparison.OrdinalIgnoreCase))
+        {
+            continue;
+        }
+
+        if (!int.TryParse(args[index + 1], out var value))
+        {
+            throw new InvalidOperationException($"{optionName} must be followed by an integer value.");
+        }
+
+        return value;
+    }
+
+    return null;
+}
+
+static double? GetDoubleOption(string[] args, string optionName)
+{
+    for (var index = 0; index < args.Length - 1; index++)
+    {
+        if (!args[index].Equals(optionName, StringComparison.OrdinalIgnoreCase))
+        {
+            continue;
+        }
+
+        if (!double.TryParse(args[index + 1], out var value))
+        {
+            throw new InvalidOperationException($"{optionName} must be followed by a numeric value.");
+        }
+
+        return value;
+    }
+
+    return null;
+}
+
+static string? GetStringOption(string[] args, string optionName)
+{
+    for (var index = 0; index < args.Length - 1; index++)
+    {
+        if (args[index].Equals(optionName, StringComparison.OrdinalIgnoreCase))
+        {
+            return args[index + 1];
+        }
+    }
+
+    return null;
+}
+
+static CustomSettingsManifest ParseCustomSettings(string[] args)
+{
+    var stackOrderDirection = GetStringOption(args, "--stack-order-direction") ?? "NearToFar";
+    if (!stackOrderDirection.Equals("NearToFar", StringComparison.OrdinalIgnoreCase)
+        && !stackOrderDirection.Equals("FarToNear", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("--stack-order-direction must be NearToFar or FarToNear.");
+    }
+
+    var energyRadius = Math.Clamp(GetIntOption(args, "--energy-radius") ?? 7, 1, 15);
+    var blendExponent = Math.Clamp(GetDoubleOption(args, "--blend-exponent") ?? 6.0, 0.5, 20.0);
+    var depthPriorStrength = Math.Clamp(GetDoubleOption(args, "--depth-prior-strength") ?? 1.5, 0.0, 8.0);
+
+    return new CustomSettingsManifest(
+        energyRadius,
+        blendExponent,
+        args.Contains("--use-stack-order-depth-prior", StringComparer.OrdinalIgnoreCase),
+        stackOrderDirection,
+        depthPriorStrength);
+}
+
+static List<string> CollectInputImages(string inputDir)
+{
+    return Directory.GetFiles(inputDir)
         .Where(f => new[] { ".tif", ".tiff", ".dng", ".jpg", ".jpeg" }
             .Contains(Path.GetExtension(f).ToLowerInvariant()))
         .OrderBy(f => f)
         .ToList();
+}
+
+static (string manifestPath, Action cleanup) WriteManifest(string inputDir, string outputPath, bool align, int? maxDimension, CustomSettingsManifest customSettings)
+{
+    var images = CollectInputImages(inputDir);
 
     if (images.Count < 2)
         throw new InvalidOperationException($"Need ≥2 images in {inputDir}, found {images.Count}");
@@ -201,7 +322,15 @@ static (string manifestPath, Action cleanup) WriteManifest(string inputDir, stri
         output = outputPath,
         outputFormat = ext is ".jpg" or ".jpeg" ? "Jpg" : "Tiff",
         alignBeforeStack = align,
-        totalInputBytes = images.Sum(f => new FileInfo(f).Length)
+        totalInputBytes = images.Sum(f => new FileInfo(f).Length),
+        customSettings = new
+        {
+            energyRadius = customSettings.EnergyRadius,
+            blendExponent = customSettings.BlendExponent,
+            useStackOrderDepthPrior = customSettings.UseStackOrderDepthPrior,
+            stackOrderDirection = customSettings.StackOrderDirection,
+            depthPriorStrength = customSettings.DepthPriorStrength,
+        }
     };
 
     var path = Path.Combine(Path.GetTempPath(), $"fostack-test-{Guid.NewGuid():N}.json");
@@ -318,3 +447,10 @@ struct EstimateResult
     public int EstimatedSeconds;
     public int ConfidencePercent;
 }
+
+sealed record CustomSettingsManifest(
+    int EnergyRadius,
+    double BlendExponent,
+    bool UseStackOrderDepthPrior,
+    string StackOrderDirection,
+    double DepthPriorStrength);

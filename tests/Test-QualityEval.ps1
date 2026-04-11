@@ -22,11 +22,11 @@ param(
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
 $root       = Split-Path $PSScriptRoot -Parent
-$testOut    = "$root\tests\output"
 $evalOut    = "$root\tests\output\eval"
 $runner     = "$root\tests\runner"
 $imagesRoot = "$root\tests\images"
 $ollamaUrl  = "http://localhost:11434/api/generate"
+$benchmarkMaxDimension = 1000
 
 function Resolve-CuviBinPath {
     if ($env:CUVI_PATH -and (Test-Path $env:CUVI_PATH)) {
@@ -43,7 +43,7 @@ function Resolve-CuviBinPath {
     return $null
 }
 
-function Stage-CuviRuntime([string]$destinationDir) {
+function Add-CuviRuntime([string]$destinationDir) {
     $cuviBin = Resolve-CuviBinPath
     if (-not $cuviBin) { Write-Error "CUVI runtime not found. Set CUVI_PATH or CUVI_ROOT."; return }
     $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
@@ -92,10 +92,9 @@ function Invoke-Runner {
 
 function Get-RunnerArgs {
     param([string]$BackendName, [string[]]$BaseArguments)
-    if ($BackendName -eq "CUVI") {
-        return $BaseArguments + @("--max-dimension", "1000")
-    }
-    return $BaseArguments
+
+    # Keep the evaluation resolution consistent across backends.
+    return $BaseArguments + @("--max-dimension", "$benchmarkMaxDimension")
 }
 
 # -----------------------------------------------------------------------
@@ -302,7 +301,7 @@ foreach ($set in $imageSets) {
         Copy-Item $dllSrc -Destination $runnerBin -Force
 
         if ($be -eq "CUVI") {
-            Stage-CuviRuntime $runnerBin
+            Add-CuviRuntime $runnerBin
         }
 
         $tiffOut = "$evalOut\eval_${be}_$($set.Name).tif"
@@ -365,10 +364,6 @@ foreach ($set in $imageSets) {
         Write-Host ""
         Write-Host "  [COMPARISON] CUVI vs CUSTOM:" -ForegroundColor Magenta
         $compEval -split "`n" | ForEach-Object { Write-Host "    $_" }
-
-        # Parse scores
-        $refScore = [regex]::Match($compEval, 'REFERENCE_SCORE:\s*(\d+)/10')
-        $cusScore = [regex]::Match($compEval, 'CUSTOM_SCORE:\s*(\d+)/10')
 
         # Extract parameter suggestions block
         $sugMatch = [regex]::Match($compEval, 'PARAMETER_SUGGESTIONS:\s*\n((?:- .+\n?)+)', [System.Text.RegularExpressions.RegexOptions]::Multiline)

@@ -6,6 +6,12 @@ public enum StackOutputFormat
     Jpg,
 }
 
+public enum StackOrderDirection
+{
+    NearToFar,
+    FarToNear,
+}
+
 public enum ProcessingStage
 {
     Idle,
@@ -30,6 +36,8 @@ public sealed class FocusStackJob
     public bool AlignBeforeStack { get; init; }
 
     public long TotalInputBytes { get; init; }
+
+    public CustomFocusStackSettings CustomSettings { get; init; } = new();
 
     public IReadOnlyList<string> Validate()
     {
@@ -87,6 +95,21 @@ public sealed class FocusStackJob
             errors.Add("Stacks above 1000 images are not supported in the current UI workflow.");
         }
 
+        if (CustomSettings.EnergyRadius is < 1 or > 15)
+        {
+            errors.Add("Energy radius must be between 1 and 15.");
+        }
+
+        if (CustomSettings.BlendExponent is < 0.5 or > 20)
+        {
+            errors.Add("Blend exponent must be between 0.5 and 20.");
+        }
+
+        if (CustomSettings.DepthPriorStrength is < 0 or > 8)
+        {
+            errors.Add("Depth-prior strength must be between 0 and 8.");
+        }
+
         return errors;
     }
 
@@ -98,6 +121,19 @@ public sealed class FocusStackJob
             || extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".nef", StringComparison.OrdinalIgnoreCase);
     }
+}
+
+public sealed record CustomFocusStackSettings
+{
+    public int EnergyRadius { get; init; } = 7;
+
+    public double BlendExponent { get; init; } = 6.0;
+
+    public bool UseStackOrderDepthPrior { get; init; }
+
+    public StackOrderDirection StackOrderDirection { get; init; } = StackOrderDirection.NearToFar;
+
+    public double DepthPriorStrength { get; init; } = 1.5;
 }
 
 public sealed class RuntimeEstimate

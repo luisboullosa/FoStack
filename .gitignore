@@ -35,3 +35,7 @@ tests/runner/obj/
 vendor/cuvi/
 third_party/cuvi/
 external/cuvi/
+
+# Local developer environment helpers
+*.local.ps1
+.env.local

@@ -60,7 +60,7 @@ bool gpuFuseBestLevel(GpuLevel& bestLaplacian, float* d_bestEnergy,
 // accumLevel and d_sumWeights must be pre-allocated and zeroed.
 bool gpuAccumFusionLevel(GpuLevel& accumLevel, float* d_sumWeights,
                          const GpuLevel& candidateLaplacian, const float* d_candidateEnergy,
-                         float exponent = 6.0f);
+                         float exponent = 6.0f, float priorWeight = 1.0f);
 
 // Normalize accumulated Laplacian: accum /= sumW (per-pixel division).
 bool gpuNormalizeFusionLevel(GpuLevel& accumLevel, const float* d_sumWeights);
