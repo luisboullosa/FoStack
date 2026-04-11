@@ -2,8 +2,6 @@ using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace FocusStacker.App.Services;
 
@@ -14,13 +12,7 @@ public sealed class OllamaService
         PropertyNameCaseInsensitive = true,
     };
 
-    private static readonly HttpClient HttpClient = new()
-    {
-        BaseAddress = new Uri("http://localhost:11434"),
-        Timeout = TimeSpan.FromSeconds(90),
-    };
-
-    public async Task<IntegrationStatus> GetStatusAsync(string model, bool enabled, CancellationToken cancellationToken)
+    public async Task<IntegrationStatus> GetStatusAsync(string model, bool enabled, string? baseUrl, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(model))
         {
@@ -35,7 +27,8 @@ public sealed class OllamaService
 
         try
         {
-            using var response = await HttpClient.GetAsync("/api/tags", cancellationToken);
+            using var client = CreateHttpClient(baseUrl);
+            using var response = await client.GetAsync("/api/tags", cancellationToken);
             response.EnsureSuccessStatusCode();
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -71,10 +64,11 @@ public sealed class OllamaService
     public async Task<OllamaCurationResult> CurateImagesAsync(
         IReadOnlyList<string> imagePaths,
         string model,
+        string? baseUrl,
         IProgress<OllamaCurationProgress>? progress,
         CancellationToken cancellationToken)
     {
-        var effectiveModel = await ResolveModelNameAsync(model, cancellationToken) ?? model;
+        var effectiveModel = await ResolveModelNameAsync(model, baseUrl, cancellationToken) ?? model;
         var decisions = new List<OllamaCurationDecision>(imagePaths.Count);
 
         for (var index = 0; index < imagePaths.Count; index++)
@@ -90,7 +84,7 @@ public sealed class OllamaService
                 Message = $"Reviewing {Path.GetFileName(imagePath)} with Ollama.",
             });
 
-            var decision = await EvaluateImageAsync(imagePath, effectiveModel, cancellationToken);
+            var decision = await EvaluateImageAsync(imagePath, effectiveModel, baseUrl, cancellationToken);
             decisions.Add(decision);
         }
 
@@ -120,34 +114,15 @@ public sealed class OllamaService
         };
     }
 
-    private static async Task<OllamaCurationDecision> EvaluateImageAsync(string imagePath, string model, CancellationToken cancellationToken)
+    private static async Task<OllamaCurationDecision> EvaluateImageAsync(string imagePath, string model, string? baseUrl, CancellationToken cancellationToken)
     {
         try
         {
-            var jpegBytes = ConvertToJpegBytes(imagePath, 1024);
+            var jpegBytes = LlmVisionCommon.ConvertToJpegBytes(imagePath, 1024);
             var payload = new
             {
                 model,
-                prompt = """
-You are curating frames for a focus-stacking job.
-
-Review this single frame and decide whether it belongs in the current focus-stack sequence.
-
-Be conservative.
-Keep the frame unless it is clearly an outlier that should not be part of the stack at all.
-Only recommend removal when one of these is true:
-- it shows a different subject or scene
-- exposure or lighting is wildly inconsistent with the rest of a normal stack sequence
-- motion or framing makes it effectively impossible to align with the rest of the stack
-- the file appears corrupted or otherwise unusable
-
-Do not remove a frame just because it is softer than neighboring frames or because it represents a different focus plane. That is expected in a focus stack.
-
-Return JSON only in this exact shape:
-{"keep":true,"score":100,"reason":"short reason"}
-
-The score is your confidence in the keep/remove decision, from 0 to 100.
-""",
+                prompt = LlmVisionCommon.CurationPrompt,
                 images = new[] { Convert.ToBase64String(jpegBytes) },
                 stream = false,
                 options = new
@@ -159,12 +134,13 @@ The score is your confidence in the keep/remove decision, from 0 to 100.
 
             var json = JsonSerializer.Serialize(payload);
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
-            using var response = await HttpClient.PostAsync("/api/generate", content, cancellationToken);
+            using var client = CreateHttpClient(baseUrl);
+            using var response = await client.PostAsync("/api/generate", content, cancellationToken);
             response.EnsureSuccessStatusCode();
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
             var result = await JsonSerializer.DeserializeAsync<OllamaGenerateResponse>(stream, JsonOptions, cancellationToken);
-            var parsed = ParseDecision(result?.Response);
+            var parsed = LlmVisionCommon.ParseDecision(result?.Response);
 
             return new OllamaCurationDecision
             {
@@ -190,93 +166,20 @@ The score is your confidence in the keep/remove decision, from 0 to 100.
         }
     }
 
-    private static byte[] ConvertToJpegBytes(string imagePath, int maxDimension)
+    public async Task<OllamaMergedOutputEvaluation> EvaluateMergedOutputAsync(string outputPath, string model, string? baseUrl, CancellationToken cancellationToken)
+        => await EvaluateMergedOutputAsync(outputPath, model, baseUrl, null, cancellationToken);
+
+    public async Task<OllamaMergedOutputEvaluation> EvaluateMergedOutputAsync(string outputPath, string model, string? baseUrl, TuningPreviewSettings? previewRegion, CancellationToken cancellationToken)
     {
-        using var stream = File.OpenRead(imagePath);
-        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-        var frame = decoder.Frames[0];
-
-        BitmapSource source = frame;
-        if (Math.Max(frame.PixelWidth, frame.PixelHeight) > maxDimension)
-        {
-            var scale = maxDimension / (double)Math.Max(frame.PixelWidth, frame.PixelHeight);
-            var transformed = new TransformedBitmap(frame, new ScaleTransform(scale, scale));
-            transformed.Freeze();
-            source = transformed;
-        }
-
-        var encoder = new JpegBitmapEncoder
-        {
-            QualityLevel = 92,
-        };
-        encoder.Frames.Add(BitmapFrame.Create(source));
-
-        using var output = new MemoryStream();
-        encoder.Save(output);
-        return output.ToArray();
-    }
-
-    private static ParsedDecision ParseDecision(string? responseText)
-    {
-        if (string.IsNullOrWhiteSpace(responseText))
-        {
-            return new ParsedDecision(true, 50, "No structured decision returned by Ollama.");
-        }
-
-        var start = responseText.IndexOf('{');
-        var end = responseText.LastIndexOf('}');
-        if (start >= 0 && end > start)
-        {
-            var json = responseText[start..(end + 1)];
-            try
-            {
-                var decision = JsonSerializer.Deserialize<OllamaDecisionResponse>(json, JsonOptions);
-                if (decision is not null)
-                {
-                    var score = Math.Clamp(decision.Score, 0, 100);
-                    return new ParsedDecision(decision.Keep || score < 80, score, decision.Reason ?? "No reason provided.");
-                }
-            }
-            catch (JsonException)
-            {
-            }
-        }
-
-        return new ParsedDecision(
-            !(responseText.Contains("different subject", StringComparison.OrdinalIgnoreCase)
-                || responseText.Contains("different scene", StringComparison.OrdinalIgnoreCase)
-                || responseText.Contains("cannot align", StringComparison.OrdinalIgnoreCase)
-                || responseText.Contains("impossible to align", StringComparison.OrdinalIgnoreCase)
-                || responseText.Contains("corrupt", StringComparison.OrdinalIgnoreCase)),
-            60,
-            responseText.Trim());
-    }
-
-    public async Task<OllamaMergedOutputEvaluation> EvaluateMergedOutputAsync(string outputPath, string model, CancellationToken cancellationToken)
-    {
-        var effectiveModel = await ResolveModelNameAsync(model, cancellationToken) ?? model;
+        var effectiveModel = await ResolveModelNameAsync(model, baseUrl, cancellationToken) ?? model;
 
         try
         {
-            var jpegBytes = ConvertToJpegBytes(outputPath, 1280);
+            var jpegBytes = LlmVisionCommon.ConvertToJpegBytes(outputPath, 1280, previewRegion);
             var payload = new
             {
                 model = effectiveModel,
-                prompt = """
-You are evaluating a focus-stacked output image during an automated tuning loop.
-
-Judge this merged image for these issues:
-- far-background detail leaking over foreground detail
-- halos at focus transitions
-- visible seams or patchy mask boundaries
-- ghosting from misalignment or motion
-- obvious local over-sharpening or smearing
-
-Return JSON only in this exact shape:
-{"score":0,"summary":"short summary","issues":"short artifact summary"}
-
-The score is from 0 to 100 where higher is better.
-""",
+                prompt = LlmVisionCommon.MergedOutputEvaluationPrompt,
                 images = new[] { Convert.ToBase64String(jpegBytes) },
                 stream = false,
                 options = new
@@ -288,12 +191,13 @@ The score is from 0 to 100 where higher is better.
 
             var json = JsonSerializer.Serialize(payload);
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
-            using var response = await HttpClient.PostAsync("/api/generate", content, cancellationToken);
+            using var client = CreateHttpClient(baseUrl);
+            using var response = await client.PostAsync("/api/generate", content, cancellationToken);
             response.EnsureSuccessStatusCode();
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
             var result = await JsonSerializer.DeserializeAsync<OllamaGenerateResponse>(stream, JsonOptions, cancellationToken);
-            return ParseMergedOutputEvaluation(result?.Response);
+            return LlmVisionCommon.ParseMergedOutputEvaluation(result?.Response);
         }
         catch (Exception ex)
         {
@@ -304,44 +208,6 @@ The score is from 0 to 100 where higher is better.
                 Issues = ex.Message,
             };
         }
-    }
-
-    private static OllamaMergedOutputEvaluation ParseMergedOutputEvaluation(string? responseText)
-    {
-        if (string.IsNullOrWhiteSpace(responseText))
-        {
-            return new OllamaMergedOutputEvaluation
-            {
-                Score = 0,
-                Summary = "No evaluation returned.",
-                Issues = "Ollama returned an empty response.",
-            };
-        }
-
-        var start = responseText.IndexOf('{');
-        var end = responseText.LastIndexOf('}');
-        if (start >= 0 && end > start)
-        {
-            var json = responseText[start..(end + 1)];
-            try
-            {
-                var evaluation = JsonSerializer.Deserialize<OllamaMergedOutputEvaluation>(json, JsonOptions);
-                if (evaluation is not null)
-                {
-                    return evaluation with { Score = Math.Clamp(evaluation.Score, 0, 100) };
-                }
-            }
-            catch (JsonException)
-            {
-            }
-        }
-
-        return new OllamaMergedOutputEvaluation
-        {
-            Score = 50,
-            Summary = responseText.Trim(),
-            Issues = responseText.Trim(),
-        };
     }
 
     private static string CreateResolvedModelDetail(string requestedModel, string resolvedModel)
@@ -397,11 +263,12 @@ The score is from 0 to 100 where higher is better.
         return null;
     }
 
-    private static async Task<string?> ResolveModelNameAsync(string requestedModel, CancellationToken cancellationToken)
+    private static async Task<string?> ResolveModelNameAsync(string requestedModel, string? baseUrl, CancellationToken cancellationToken)
     {
         try
         {
-            using var response = await HttpClient.GetAsync("/api/tags", cancellationToken);
+            using var client = CreateHttpClient(baseUrl);
+            using var response = await client.GetAsync("/api/tags", cancellationToken);
             response.EnsureSuccessStatusCode();
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -412,6 +279,15 @@ The score is from 0 to 100 where higher is better.
         {
             return null;
         }
+    }
+
+    private static HttpClient CreateHttpClient(string? baseUrl)
+    {
+        return new HttpClient
+        {
+            BaseAddress = new Uri(string.IsNullOrWhiteSpace(baseUrl) ? "http://localhost:11434" : baseUrl.TrimEnd('/')),
+            Timeout = TimeSpan.FromSeconds(90),
+        };
     }
 
     private sealed class OllamaTagsResponse
@@ -437,8 +313,6 @@ The score is from 0 to 100 where higher is better.
 
         public string? Reason { get; set; }
     }
-
-    private sealed record ParsedDecision(bool Keep, int Score, string Reason);
 }
 
 public sealed class IntegrationStatus

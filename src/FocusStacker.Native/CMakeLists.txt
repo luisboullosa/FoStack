@@ -8,10 +8,12 @@ if(FS_BACKEND STREQUAL "CUVI")
 # --- CUVI backend ------------------------------------------------------
     project(FocusStackerNative LANGUAGES CXX)
 
-    if(DEFINED ENV{CUVI_ROOT} AND NOT "$ENV{CUVI_ROOT}" STREQUAL "")
-        set(CUVI_ROOT "$ENV{CUVI_ROOT}" CACHE PATH "CUVILib install root")
-    else()
-        set(CUVI_ROOT "" CACHE PATH "CUVILib install root")
+    if(NOT DEFINED CUVI_ROOT OR "${CUVI_ROOT}" STREQUAL "")
+        if(DEFINED ENV{CUVI_ROOT} AND NOT "$ENV{CUVI_ROOT}" STREQUAL "")
+            set(CUVI_ROOT "$ENV{CUVI_ROOT}" CACHE PATH "CUVILib install root" FORCE)
+        else()
+            set(CUVI_ROOT "" CACHE PATH "CUVILib install root")
+        endif()
     endif()
 
     if(NOT EXISTS "${CUVI_ROOT}/include/cuvi.h")

@@ -12,6 +12,7 @@ $root     = Split-Path $PSScriptRoot -Parent
 $testOut  = "$root\tests\output"
 $runner   = "$root\tests\runner"
 $imagesRoot = "$root\tests\images"
+$benchmarkMaxDimension = 1000
 
 function Resolve-CuviBinPath {
     if ($env:CUVI_PATH -and (Test-Path $env:CUVI_PATH)) {
@@ -28,7 +29,7 @@ function Resolve-CuviBinPath {
     return $null
 }
 
-function Stage-CuviRuntime([string]$destinationDir) {
+function Add-CuviRuntime([string]$destinationDir) {
     $cuviBin = Resolve-CuviBinPath
     if (-not $cuviBin) { Write-Error "CUVI runtime not found. Set CUVI_PATH or CUVI_ROOT."; return }
     $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
@@ -93,11 +94,8 @@ function Get-RunnerArgs {
         [string[]]$BaseArguments
     )
 
-    if ($BackendName -eq "CUVI") {
-        return $BaseArguments + @("--max-dimension", "1000")
-    }
-
-    return $BaseArguments
+    # Keep the benchmark resolution consistent across backends.
+    return $BaseArguments + @("--max-dimension", "$benchmarkMaxDimension")
 }
 
 $backends = @("CUVI","CUSTOM")
@@ -119,7 +117,7 @@ foreach ($set in $imageSets) {
         Copy-Item $dllSrc "$runnerBin\" -Force
 
         if ($be -eq "CUVI") {
-            Stage-CuviRuntime "$runnerBin\"
+            Add-CuviRuntime "$runnerBin\"
         }
 
         $outFile = "$testOut\compare_${be}_$($set.Name).tif"

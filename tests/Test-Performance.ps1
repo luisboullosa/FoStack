@@ -33,7 +33,7 @@ function Resolve-CuviBinPath {
     return $null
 }
 
-function Stage-CuviRuntime([string]$destinationDir) {
+function Add-CuviRuntime([string]$destinationDir) {
     $cuviBin = Resolve-CuviBinPath
     if (-not $cuviBin) { Write-Error "CUVI runtime not found. Set CUVI_PATH or CUVI_ROOT."; return }
     $cuviDll = Join-Path $cuviBin "cuvi64_202.dll"
@@ -85,7 +85,7 @@ if (-not (Test-Path $dllSrc)) { Write-Error "$Backend DLL not built. Run the bui
 Copy-Item $dllSrc "$runnerBin\" -Force
 
 if ($Backend -eq "CUVI") {
-    Stage-CuviRuntime "$runnerBin\"
+    Add-CuviRuntime "$runnerBin\"
 }
 
 New-Item -ItemType Directory -Path $testOut -Force | Out-Null

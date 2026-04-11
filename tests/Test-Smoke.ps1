@@ -30,7 +30,7 @@ function Resolve-CuviBinPath {
     return $null
 }
 
-function Stage-CuviRuntime([string]$destinationDir) {
+function Add-CuviRuntime([string]$destinationDir) {
     $cuviBin = Resolve-CuviBinPath
     if (-not $cuviBin) {
         Write-Error "CUVI runtime not found. Set CUVI_PATH to the CUVI bin directory or CUVI_ROOT to the SDK root."
@@ -95,7 +95,7 @@ if ($Backend -ne "Current")
     Copy-Item $dllSrc "$runnerBin\" -Force
 
     if ($Backend -eq "CUVI") {
-        Stage-CuviRuntime "$runnerBin\"
+        Add-CuviRuntime "$runnerBin\"
     }
 }
 else
@@ -166,7 +166,7 @@ if ($imageDir) {
     if (Test-Path $outFileAlign) { Remove-Item $outFileAlign }
     Run-Test "Stack (with align)" { Invoke-Runner (Get-RunnerArgs -BaseArguments @("smoke", $imageDir, $outFileAlign, "--align")) }
 } else {
-    Write-Host "  (skipping stack tests — add local image sets under tests\images\ to exercise end-to-end stacking)" -ForegroundColor DarkGray
+    Write-Host "  (skipping stack tests - add local image sets under tests\images\ to exercise end-to-end stacking)" -ForegroundColor DarkGray
 }
 
 Write-Host "`n--- Results: $pass passed, $fail failed ---" -ForegroundColor $(if ($fail -gt 0) { "Red" } else { "Green" })

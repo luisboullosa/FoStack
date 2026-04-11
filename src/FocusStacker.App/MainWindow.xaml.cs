@@ -74,7 +74,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 this,
-                "Ollama reviewed the stack and did not suggest removing any frames.",
+                "The selected model reviewed the stack and did not suggest removing any frames.",
                 "FoStack",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -88,13 +88,13 @@ public partial class MainWindow : Window
                 .Take(5)
                 .Select(decision => $"- {decision.FileName}: {decision.Reason}"));
 
-        var message = $"Ollama suggests removing {result.RemoveCount} image(s) from the current stack. Apply the curation?";
+        var message = $"The selected model suggests removing {result.RemoveCount} image(s) from the current stack. Apply the curation?";
         if (!string.IsNullOrWhiteSpace(preview))
         {
             message += Environment.NewLine + Environment.NewLine + preview;
         }
 
-        var choice = MessageBox.Show(this, message, "Apply Ollama curation", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        var choice = MessageBox.Show(this, message, "Apply model-assisted curation", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (choice == MessageBoxResult.Yes)
         {
             _viewModel.ApplyOllamaCuration(result);
@@ -110,6 +110,17 @@ public partial class MainWindow : Window
         await _viewModel.RefreshIntegrationStatusAsync();
     }
 
+    private async void LaunchLlamaCppServer_Click(object sender, RoutedEventArgs e)
+    {
+        var result = await _viewModel.LaunchSelectedLlamaCppServerAsync();
+        MessageBox.Show(
+            this,
+            result.Message,
+            result.Succeeded ? "FoStack llama.cpp launch" : "FoStack llama.cpp launch failed",
+            MessageBoxButton.OK,
+            result.Succeeded ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
     private async void RunOllamaTuning_Click(object sender, RoutedEventArgs e)
     {
         var result = await _viewModel.RunOllamaTuningAsync();
@@ -120,8 +131,8 @@ public partial class MainWindow : Window
 
         MessageBox.Show(
             this,
-            $"Best candidate: {result.BestCandidateName}{Environment.NewLine}Score: {result.BestScore}/100{Environment.NewLine}{Environment.NewLine}{result.Summary}{Environment.NewLine}{result.Issues}",
-            "FoStack experimental tuning",
+            $"Best candidate: {result.BestCandidateName}{Environment.NewLine}Score: {result.BestScore}/100{Environment.NewLine}{Environment.NewLine}{result.Summary}{Environment.NewLine}{result.Issues}{Environment.NewLine}{Environment.NewLine}Run a normal full merge manually to apply the tuned settings to the whole stack.",
+            "FoStack model-assisted tuning",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
     }

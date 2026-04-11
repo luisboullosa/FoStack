@@ -11,10 +11,11 @@ FoStack is a Windows focus stacking application with a WPF desktop UI, shared .N
 - Input stack management with validation for TIFF, DNG, and TIFF-derived workflows
 - Output selection for TIFF and JPG
 - Native diagnostics and runtime estimation in the UI
+- Provider-aware local model integration with `llama.cpp` server as the default path, plus Ollama and generic OpenAI-compatible fallback modes
 - Side-by-side comparison panel showing a selected input frame against the stacked result after a successful merge
 - Custom native backend with GPU upload/download, Gaussian/Laplacian pyramids, weighted accumulation fusion, and WIC-based TIFF/JPG export
 - CUVI native backend with optional ECC alignment, CUVI focus stacking, and export for comparison against the custom implementation
-- Test scripts for smoke, quality, performance, backend comparison, and Ollama-based visual evaluation
+- Test scripts for smoke, quality, performance, backend comparison, and local model-based visual evaluation
 
 ## Input and output policy
 
@@ -31,7 +32,23 @@ In short:
 - Required for all development: .NET 8 SDK, CMake, Visual Studio 2022 Build Tools with C++
 - Required for the custom backend: NVIDIA CUDA Toolkit and a CUDA-capable GPU
 - Optional for the CUVI backend: a local CUVI SDK install configured via `CUVI_ROOT` and `CUVI_PATH`
-- Optional for evaluation tooling: PowerShell 7, Ollama, ImageMagick, and local image sets under `tests/images/`
+- Optional for evaluation tooling: PowerShell 7, a local model-review provider (`llama.cpp` server recommended, Ollama supported), ImageMagick, and local image sets under `tests/images/`
+
+## Local model providers
+
+FoStack is moving toward a provider-neutral local model workflow for:
+
+- stack curation
+- merged-output review
+- experimental parameter tuning
+
+Current direction:
+
+- default provider: `llama.cpp` server via an OpenAI-compatible `/v1` endpoint
+- fallback provider: Ollama
+- additional option: generic OpenAI-compatible endpoints
+
+If you already downloaded local models with Ollama, those blobs are reusable for llama.cpp because the local model blobs are GGUF files. See `docs/dependencies.md` for setup examples.
 
 ## Build and run
 

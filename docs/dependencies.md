@@ -63,9 +63,75 @@ The CUVI SDK and runtime are not redistributed by this repository.
 
 - Local image sets under `tests/images/`
 - PowerShell 7 for `tests/Test-QualityEval.ps1`
-- Ollama running locally on `http://localhost:11434`
-- A local vision-capable Ollama model such as `gemma3:12b` or `minicpm-v:latest`
+- A local model-review provider:
+  - `llama.cpp` server exposing an OpenAI-compatible API, recommended default
+  - or Ollama running locally on `http://localhost:11434`
+  - or another OpenAI-compatible endpoint
+- A local vision-capable model such as `gemma3:12b`, `gemma4:4b`, or `minicpm-v:latest`
 - ImageMagick if you want PSNR/SSIM comparisons in the comparison and quality scripts
+
+### llama.cpp setup example
+
+Recommended default provider for the app:
+
+- `llama.cpp` `llama-server` running with an OpenAI-compatible endpoint, typically `http://127.0.0.1:8080/v1`
+
+If `llama.cpp` is not already installed, download or build it separately and make `llama-server` available on your `PATH`, or store its full path in the app Settings tab.
+
+You can reuse local Ollama-downloaded models because the model blobs under `C:\Users\<user>\.ollama\models\blobs\` are GGUF files.
+
+Typical workflow:
+
+1. Copy the GGUF model blob from the local Ollama store into a dedicated llama.cpp models folder and rename it with a `.gguf` extension.
+2. For multimodal models such as `minicpm-v`, also copy the projector blob required by llama.cpp multimodal builds.
+3. Launch `llama-server` against that model and point FoStack at the resulting OpenAI-compatible base URL.
+
+Example launch shape:
+
+```powershell
+llama-server --model D:\Models\minicpm-v.gguf --mmproj D:\Models\minicpm-v-mmproj.gguf --host 127.0.0.1 --port 8080
+```
+
+Example FoStack provider settings:
+
+- Provider: `llama.cpp server`
+- Base URL: `http://127.0.0.1:8080/v1`
+- Model: the model id reported by `GET /v1/models`
+
+FoStack's Settings refresh now validates the local `llama.cpp` setup by checking:
+
+- whether `llama-server` is discoverable on `PATH` or at the configured explicit path
+- whether the configured model directory exists and contains `.gguf` files
+- whether local Ollama manifests and blob files are present for potential reuse
+- whether the running server is returning models for the selected `/v1` endpoint
+
+The repo includes a reference setup script example at `scripts/Setup-LlamaCpp.example.ps1`.
+
+### OpenAI-compatible endpoint example
+
+FoStack can also call generic OpenAI-compatible endpoints for curation, merged-output review, and experimental tuning evaluation.
+
+Example environment setup:
+
+```powershell
+setx OPENAI_API_KEY "replace-with-your-api-key"
+```
+
+Example FoStack provider settings:
+
+- Provider: `OpenAI-compatible endpoint`
+- Base URL: your endpoint root ending in `/v1`
+- API key env var: `OPENAI_API_KEY`
+
+### Ollama fallback example
+
+Ollama remains supported as a fallback provider.
+
+Example FoStack provider settings:
+
+- Provider: `Ollama`
+- Base URL: `http://localhost:11434`
+- Model: `minicpm-v:latest`, `gemma3:4b`, or another installed vision-capable model
 
 ## Current build/test matrix
 

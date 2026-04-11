@@ -123,7 +123,7 @@
                             Padding="14,8"
                             Click="CurateWithOllama_Click"
                             IsEnabled="{Binding CanCurateImages}"
-                            Content="Curate with Ollama" />
+                            Content="Curate with model" />
                         <Button DockPanel.Dock="Right"
                                 Margin="8,0,0,0"
                                 Padding="14,8"
@@ -352,24 +352,111 @@
                                         <StackPanel>
                                             <TextBlock FontSize="11"
                                                        Foreground="#FF786F63"
-                                                       Text="OLLAMA" />
+                                                       Text="MODEL PROVIDER" />
                                             <TextBlock Margin="0,6,0,0"
                                                        FontSize="16"
                                                        FontWeight="SemiBold"
                                                        Foreground="#FF2D2D2D"
-                                                       Text="{Binding OllamaAvailabilityText}" />
+                                                       Text="{Binding LlmAvailabilityText}" />
                                             <CheckBox Margin="0,10,0,0"
-                                                      IsChecked="{Binding IsOllamaEnabled}"
-                                                      Content="Enable Ollama-assisted stack curation" />
+                                                      IsChecked="{Binding IsLlmEnabled}"
+                                                      Content="Enable model-assisted curation, review, and tuning" />
+                                            <StackPanel Margin="0,10,0,0">
+                                                <TextBlock Foreground="#FF5B5B56" Text="Provider" />
+                                                <ComboBox Margin="0,6,0,0"
+                                                          ItemsSource="{Binding LlmProviders}"
+                                                          SelectedItem="{Binding SelectedLlmProvider}" />
+                                            </StackPanel>
                                             <StackPanel Margin="0,10,0,0">
                                                 <TextBlock Foreground="#FF5B5B56" Text="Model" />
+                                                <ComboBox Margin="0,6,0,0"
+                                                          IsEditable="True"
+                                                          ItemsSource="{Binding AvailableLlmModels}"
+                                                          Text="{Binding SelectedLlmModel, UpdateSourceTrigger=LostFocus}" />
+                                            </StackPanel>
+                                            <TextBlock Margin="0,10,0,0"
+                                                       Foreground="#FF5B5B56"
+                                                       Text="Suggested models" />
+                                            <ListBox Margin="0,6,0,0"
+                                                     MaxHeight="110"
+                                                     ItemsSource="{Binding SuggestedLlmModels}"
+                                                     Background="#FFFCFAF5"
+                                                     BorderBrush="#FFE5DED0"
+                                                     BorderThickness="1" />
+
+                                            <StackPanel Margin="0,10,0,0"
+                                                        Visibility="{Binding LlamaCppSettingsVisibility}">
+                                                <TextBlock Foreground="#FF5B5B56" Text="llama.cpp server base URL" />
                                                 <TextBox Margin="0,6,0,0"
-                                                         Text="{Binding OllamaModel, UpdateSourceTrigger=LostFocus}" />
+                                                         Text="{Binding LlamaCppBaseUrl, UpdateSourceTrigger=LostFocus}" />
+                                                <TextBlock Margin="0,10,0,0"
+                                                           Foreground="#FF5B5B56"
+                                                           Text="llama-server path (optional)" />
+                                                <TextBox Margin="0,6,0,0"
+                                                         Text="{Binding LlamaCppExecutablePath, UpdateSourceTrigger=LostFocus}" />
+                                                <TextBlock Margin="0,10,0,0"
+                                                           Foreground="#FF5B5B56"
+                                                           Text="Model directory hint (optional)" />
+                                                <TextBox Margin="0,6,0,0"
+                                                         Text="{Binding LlamaCppModelDirectory, UpdateSourceTrigger=LostFocus}" />
+
+                                                <Button Margin="0,12,0,0"
+                                                    Padding="14,8"
+                                                    Click="LaunchLlamaCppServer_Click"
+                                                    IsEnabled="{Binding CanLaunchSelectedLlamaCppServer}"
+                                                    Content="Launch selected local model" />
+
+                                                <TextBlock Margin="0,8,0,0"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="#FF6E685E"
+                                                       Text="{Binding LlamaCppLaunchStatusText}" />
+                                            </StackPanel>
+
+                                            <Border Margin="0,12,0,0"
+                                                    Padding="12"
+                                                    CornerRadius="10"
+                                                    Background="#FFFCFAF5"
+                                                    BorderBrush="#FFE5DED0"
+                                                    BorderThickness="1"
+                                                    Visibility="{Binding LlamaCppSettingsVisibility}">
+                                                <StackPanel>
+                                                    <TextBlock FontSize="11"
+                                                               Foreground="#FF786F63"
+                                                               Text="LOCAL LLAMA.CPP DISCOVERY" />
+                                                    <TextBlock Margin="0,6,0,0"
+                                                               FontSize="15"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#FF2D2D2D"
+                                                               Text="{Binding LlamaCppDiscoverySummary}" />
+                                                    <TextBlock Margin="0,8,0,0"
+                                                               TextWrapping="Wrap"
+                                                               Foreground="#FF6E685E"
+                                                               Text="{Binding LlamaCppDiscoveryDetail}" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <StackPanel Margin="0,10,0,0"
+                                                        Visibility="{Binding OllamaSettingsVisibility}">
+                                                <TextBlock Foreground="#FF5B5B56" Text="Ollama base URL" />
+                                                <TextBox Margin="0,6,0,0"
+                                                         Text="{Binding OllamaBaseUrl, UpdateSourceTrigger=LostFocus}" />
+                                            </StackPanel>
+
+                                            <StackPanel Margin="0,10,0,0"
+                                                        Visibility="{Binding OpenAiCompatibleSettingsVisibility}">
+                                                <TextBlock Foreground="#FF5B5B56" Text="Endpoint base URL" />
+                                                <TextBox Margin="0,6,0,0"
+                                                         Text="{Binding OpenAiCompatibleBaseUrl, UpdateSourceTrigger=LostFocus}" />
+                                                <TextBlock Margin="0,10,0,0"
+                                                           Foreground="#FF5B5B56"
+                                                           Text="API key env var (optional)" />
+                                                <TextBox Margin="0,6,0,0"
+                                                         Text="{Binding OpenAiCompatibleApiKeyEnvVar, UpdateSourceTrigger=LostFocus}" />
                                             </StackPanel>
                                             <TextBlock Margin="0,10,0,0"
                                                        TextWrapping="Wrap"
                                                        Foreground="#FF6E685E"
-                                                       Text="{Binding OllamaDetailText}" />
+                                                       Text="{Binding LlmDetailText}" />
                                         </StackPanel>
                                     </Border>
 
@@ -466,16 +553,65 @@
                                                        Foreground="#FF6E685E"
                                                        Text="Use the stack-order prior when your frames are ordered consistently near-to-far or far-to-near. It biases fine-detail fusion to reduce farther planes leaking over nearer subjects." />
 
-                                            <Button Margin="0,14,0,0"
-                                                    Padding="14,8"
-                                                    Click="RunOllamaTuning_Click"
-                                                    IsEnabled="{Binding CanTuneCustomStack}"
-                                                    Content="Run Ollama tuning (experimental)" />
+                                            <CheckBox Margin="0,14,0,0"
+                                                      IsChecked="{Binding UseTuningPreviewRegion}"
+                                                      Content="Use a region-of-interest preview during tuning" />
+
+                                            <Grid Margin="0,12,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="14" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="14" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="14" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel>
+                                                    <TextBlock Foreground="#FF5B5B56" Text="X %" />
+                                                    <TextBox Margin="0,6,0,0"
+                                                             Text="{Binding TuningRegionXPercent, UpdateSourceTrigger=LostFocus, StringFormat=F0}"
+                                                             IsEnabled="{Binding UseTuningPreviewRegion}" />
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Foreground="#FF5B5B56" Text="Y %" />
+                                                    <TextBox Margin="0,6,0,0"
+                                                             Text="{Binding TuningRegionYPercent, UpdateSourceTrigger=LostFocus, StringFormat=F0}"
+                                                             IsEnabled="{Binding UseTuningPreviewRegion}" />
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="4">
+                                                    <TextBlock Foreground="#FF5B5B56" Text="Width %" />
+                                                    <TextBox Margin="0,6,0,0"
+                                                             Text="{Binding TuningRegionWidthPercent, UpdateSourceTrigger=LostFocus, StringFormat=F0}"
+                                                             IsEnabled="{Binding UseTuningPreviewRegion}" />
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="6">
+                                                    <TextBlock Foreground="#FF5B5B56" Text="Height %" />
+                                                    <TextBox Margin="0,6,0,0"
+                                                             Text="{Binding TuningRegionHeightPercent, UpdateSourceTrigger=LostFocus, StringFormat=F0}"
+                                                             IsEnabled="{Binding UseTuningPreviewRegion}" />
+                                                </StackPanel>
+                                            </Grid>
 
                                             <TextBlock Margin="0,10,0,0"
                                                        TextWrapping="Wrap"
                                                        Foreground="#FF6E685E"
-                                                       Text="The tuning loop tests a few candidate parameter sets, asks Ollama to score each merged output, and then reruns the final merge with the best-scoring custom settings." />
+                                                       Text="{Binding TuningPreviewRegionSummary}" />
+
+                                            <Button Margin="0,14,0,0"
+                                                    Padding="14,8"
+                                                    Click="RunOllamaTuning_Click"
+                                                    IsEnabled="{Binding CanTuneCustomStack}"
+                                                    Content="Run model tuning (experimental)" />
+
+                                            <TextBlock Margin="0,10,0,0"
+                                                       TextWrapping="Wrap"
+                                                       Foreground="#FF6E685E"
+                                                       Text="The tuning loop now writes fast JPG preview candidates, optionally scores only the selected ROI, applies the best-scoring parameters, and leaves the final full merge for you to run manually." />
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>

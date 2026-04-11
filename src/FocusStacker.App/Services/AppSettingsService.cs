@@ -61,11 +61,56 @@ public sealed class AppSettings
 
     public string OllamaModel { get; set; } = "minicpm-v";
 
+    public LlmIntegrationSettings Llm { get; set; } = new();
+
+    public TuningPreviewSettings TuningPreview { get; set; } = new();
+
     public CustomFocusStackSettings CustomSettings { get; set; } = new();
 
     public PanelLayoutSettings PanelLayout { get; set; } = new();
 
     public MergeTelemetrySettings MergeTelemetry { get; set; } = new();
+}
+
+public enum LlmProviderKind
+{
+    LlamaCppServer,
+    Ollama,
+    OpenAiCompatible,
+}
+
+public sealed class LlmIntegrationSettings
+{
+    public bool Enabled { get; set; } = true;
+
+    public LlmProviderKind Provider { get; set; } = LlmProviderKind.LlamaCppServer;
+
+    public string SelectedModel { get; set; } = "minicpm-v";
+
+    public string LlamaCppBaseUrl { get; set; } = "http://127.0.0.1:8080/v1";
+
+    public string LlamaCppExecutablePath { get; set; } = string.Empty;
+
+    public string LlamaCppModelDirectory { get; set; } = string.Empty;
+
+    public string OllamaBaseUrl { get; set; } = "http://localhost:11434";
+
+    public string OpenAiCompatibleBaseUrl { get; set; } = string.Empty;
+
+    public string OpenAiCompatibleApiKeyEnvVar { get; set; } = "OPENAI_API_KEY";
+}
+
+public sealed class TuningPreviewSettings
+{
+    public bool UseRegionOfInterest { get; set; }
+
+    public double XPercent { get; set; } = 25;
+
+    public double YPercent { get; set; } = 25;
+
+    public double WidthPercent { get; set; } = 50;
+
+    public double HeightPercent { get; set; } = 50;
 }
 
 public sealed class PanelLayoutSettings
