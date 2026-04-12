@@ -606,6 +606,115 @@ function Invoke-Runner {
     }
 }
 
+function Get-RunnerTelemetryObject {
+    param([string[]]$Output)
+
+    $telemetryLine = $Output | Where-Object { $_ -like 'TELEMETRY *' } | Select-Object -Last 1
+    if ([string]::IsNullOrWhiteSpace($telemetryLine)) {
+        return $null
+    }
+
+    $json = $telemetryLine.Substring(10)
+    try {
+        return $json | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+}
+
+function Get-AverageValueOrNull {
+    param(
+        [object[]]$Values,
+        [int]$Digits = 1
+    )
+
+    $filtered = @($Values | Where-Object { $null -ne $_ })
+    if ($filtered.Count -eq 0) {
+        return $null
+    }
+
+    return [math]::Round((($filtered | Measure-Object -Average).Average), $Digits)
+}
+
+function Get-MaxValueOrNull {
+    param(
+        [object[]]$Values,
+        [int]$Digits = 1
+    )
+
+    $filtered = @($Values | Where-Object { $null -ne $_ })
+    if ($filtered.Count -eq 0) {
+        return $null
+    }
+
+    return [math]::Round((($filtered | Measure-Object -Maximum).Maximum), $Digits)
+}
+
+function Get-RunnerTelemetrySummary {
+    param([object[]]$TelemetryRuns)
+
+    $availableRuns = @($TelemetryRuns | Where-Object { $_.available })
+    if ($availableRuns.Count -eq 0) {
+        return [pscustomobject]@{
+            Available = $false
+            ImageCount = $null
+            PyramidLevels = $null
+            ResizedImageCount = $null
+            LoadImagesMs = $null
+            ResizeImagesMs = $null
+            PyramidBuildMs = $null
+            FocusMeasureMs = $null
+            FusionMs = $null
+            NormalizeMs = $null
+            ReconstructionMs = $null
+            DownloadMs = $null
+            ExportMs = $null
+            TrackedGpuPeakBytes = $null
+            TrackedGpuPeakMiB = $null
+            TrackedGpuBytesAtExit = $null
+            TrackedGpuBytesAtExitMiB = $null
+        }
+    }
+
+    $peakBytes = Get-MaxValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.trackedGpuPeakBytes }) -Digits 0
+    $exitBytes = Get-MaxValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.trackedGpuBytesAtExit }) -Digits 0
+
+    return [pscustomobject]@{
+        Available = $true
+        ImageCount = [int]$availableRuns[0].imageCount
+        PyramidLevels = [int]$availableRuns[0].pyramidLevels
+        ResizedImageCount = [int](Get-MaxValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.resizedImageCount }) -Digits 0)
+        LoadImagesMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.loadImagesMs })
+        ResizeImagesMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.resizeImagesMs })
+        PyramidBuildMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.pyramidBuildMs })
+        FocusMeasureMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.focusMeasureMs })
+        FusionMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.fusionMs })
+        NormalizeMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.normalizeMs })
+        ReconstructionMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.reconstructionMs })
+        DownloadMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.downloadMs })
+        ExportMs = Get-AverageValueOrNull -Values ($availableRuns | ForEach-Object { [double]$_.exportMs })
+        TrackedGpuPeakBytes = $peakBytes
+        TrackedGpuPeakMiB = if ($null -ne $peakBytes) { [math]::Round(($peakBytes / 1MB), 2) } else { $null }
+        TrackedGpuBytesAtExit = $exitBytes
+        TrackedGpuBytesAtExitMiB = if ($null -ne $exitBytes) { [math]::Round(($exitBytes / 1MB), 4) } else { $null }
+    }
+}
+
+function Format-NativeTelemetrySummary {
+    param($Telemetry)
+
+    if ($null -eq $Telemetry -or -not $Telemetry.Available) {
+        return $null
+    }
+
+    return ('load {0} | pyr {1} | focus {2} | fuse {3} | peak {4} MiB' -f
+        (Format-NullableNumber $Telemetry.LoadImagesMs 'F1'),
+        (Format-NullableNumber $Telemetry.PyramidBuildMs 'F1'),
+        (Format-NullableNumber $Telemetry.FocusMeasureMs 'F1'),
+        (Format-NullableNumber $Telemetry.FusionMs 'F1'),
+        (Format-NullableNumber $Telemetry.TrackedGpuPeakMiB 'F2'))
+}
+
 function Get-RunnerArgs {
     param(
         [string[]]$BaseArguments,
@@ -882,6 +991,7 @@ foreach ($set in $imageSets) {
         $avgMpx = if ($estimateText -match 'avgMpx=([\d.]+)') { [double]$Matches[1] } else { $null }
 
         $stackTimes = @()
+        $benchmarkTelemetryRuns = @()
         $lastTiff = $null
         for ($run = 1; $run -le $Runs; $run++) {
             $outTiff = Join-Path $outputRoot ("stack_{0}_{1}_run{2}.tif" -f $backend.ToLower(), $set.Name, $run)
@@ -889,6 +999,10 @@ foreach ($set in $imageSets) {
             $benchmark = Invoke-Runner -RunnerExePath $backendRunnerExe -Arguments (Get-RunnerArgs -BaseArguments @('benchmark', $set.FullName, $outTiff) -IncludeAlign $alignBeforeStack)
             if ($benchmark.ExitCode -eq 0 -and ($benchmark.Output -join "`n") -match 'elapsed=([\d.]+)ms') {
                 $stackTimes += [double]$Matches[1]
+                $telemetry = Get-RunnerTelemetryObject -Output $benchmark.Output
+                if ($null -ne $telemetry) {
+                    $benchmarkTelemetryRuns += $telemetry
+                }
                 $lastTiff = $outTiff
             }
         }
@@ -935,6 +1049,8 @@ foreach ($set in $imageSets) {
         $stackAvg = [math]::Round(($stackTimes | Measure-Object -Average).Average, 1)
         $stackMin = [math]::Round(($stackTimes | Measure-Object -Minimum).Minimum, 1)
         $stackMax = [math]::Round(($stackTimes | Measure-Object -Maximum).Maximum, 1)
+        $nativeTelemetry = Get-RunnerTelemetrySummary -TelemetryRuns $benchmarkTelemetryRuns
+        $nativeTelemetrySummary = Format-NativeTelemetrySummary -Telemetry $nativeTelemetry
 
         $row = [pscustomobject]@{
             Set = $set.Name
@@ -955,6 +1071,22 @@ foreach ($set in $imageSets) {
             PromptTokens = if ($promptTokens.Count -gt 0) { [int][math]::Round(($promptTokens | Measure-Object -Average).Average) } else { $null }
             CompletionTokens = if ($completionTokens.Count -gt 0) { [int][math]::Round(($completionTokens | Measure-Object -Average).Average) } else { $null }
             CustomPyramidLevels = $customCycles
+            NativeTelemetryAvailable = $nativeTelemetry.Available
+            NativeTelemetryImageCount = $nativeTelemetry.ImageCount
+            NativeTelemetryPyramidLevels = $nativeTelemetry.PyramidLevels
+            NativeTelemetryResizedImageCount = $nativeTelemetry.ResizedImageCount
+            NativeLoadMs = $nativeTelemetry.LoadImagesMs
+            NativeResizeMs = $nativeTelemetry.ResizeImagesMs
+            NativePyramidMs = $nativeTelemetry.PyramidBuildMs
+            NativeFocusMs = $nativeTelemetry.FocusMeasureMs
+            NativeFusionMs = $nativeTelemetry.FusionMs
+            NativeNormalizeMs = $nativeTelemetry.NormalizeMs
+            NativeReconstructionMs = $nativeTelemetry.ReconstructionMs
+            NativeDownloadMs = $nativeTelemetry.DownloadMs
+            NativeExportMs = $nativeTelemetry.ExportMs
+            NativeTrackedGpuPeakMiB = $nativeTelemetry.TrackedGpuPeakMiB
+            NativeTrackedGpuBytesAtExitMiB = $nativeTelemetry.TrackedGpuBytesAtExitMiB
+            NativeTelemetrySummary = $nativeTelemetrySummary
             FocusDistanceSummary = $focusDistanceSummary
             FocalLengthSummary = $focalLengthSummary
             SequenceIndexRange = if ($null -ne $setFocusMetadata.Summary.SequenceIndexMin) { '{0}-{1}' -f $setFocusMetadata.Summary.SequenceIndexMin, $setFocusMetadata.Summary.SequenceIndexMax } else { 'n/a' }
@@ -968,7 +1100,11 @@ foreach ($set in $imageSets) {
         }
         $rows += $row
 
-        Write-Host ("  [{0}] stack avg {1} ms | tif->jpg {2} ms | eval {3} ms | artifacts {4} | detail {5} | contrast {6} | halo {7} | seam {8} | double {9} | phase {10}" -f $backend, $row.StackAvgMs, $row.TiffToJpegMs, $row.EvalWallMs, $row.ArtifactScore, $deterministicMetrics.DetailLaplacianMean, $deterministicMetrics.LocalContrastMean, $deterministicMetrics.HaloPenalty, $deterministicMetrics.SeamPatchinessPenalty, $deterministicMetrics.EdgeDoubleImageEnergy, $deterministicMetrics.LocalPhaseDisagreement) -ForegroundColor Green
+        $line = ("  [{0}] stack avg {1} ms | tif->jpg {2} ms | eval {3} ms | artifacts {4} | detail {5} | contrast {6} | halo {7} | seam {8} | double {9} | phase {10}" -f $backend, $row.StackAvgMs, $row.TiffToJpegMs, $row.EvalWallMs, $row.ArtifactScore, $deterministicMetrics.DetailLaplacianMean, $deterministicMetrics.LocalContrastMean, $deterministicMetrics.HaloPenalty, $deterministicMetrics.SeamPatchinessPenalty, $deterministicMetrics.EdgeDoubleImageEnergy, $deterministicMetrics.LocalPhaseDisagreement)
+        if ($nativeTelemetrySummary) {
+            $line += " | $nativeTelemetrySummary"
+        }
+        Write-Host $line -ForegroundColor Green
     }
 
     if ($jpegOutputs.ContainsKey('CUVI') -and $jpegOutputs.ContainsKey('CUSTOM')) {
@@ -991,7 +1127,7 @@ foreach ($set in $imageSets) {
 $rows = Add-BackendDeterministicScores -Rows $rows
 
 Write-Host "`n=== Stack and Evaluation Timing ===" -ForegroundColor Cyan
-$rows | Sort-Object Set, Backend | Format-Table Set, Backend, Images, AvgMpx, EstimateS, ConfidencePct, StackAvgMs, TiffToJpegMs, EvalWallMs, ArtifactScore, DeterministicQualityScore, DetailRankScore, ContrastRankScore, HaloRankScore, SeamRankScore, EdgeDoubleRankScore, PhaseRankScore, CustomPyramidLevels -AutoSize
+$rows | Sort-Object Set, Backend | Format-Table Set, Backend, Images, AvgMpx, EstimateS, ConfidencePct, StackAvgMs, TiffToJpegMs, EvalWallMs, ArtifactScore, DeterministicQualityScore, NativeLoadMs, NativePyramidMs, NativeFocusMs, NativeFusionMs, NativeTrackedGpuPeakMiB, CustomPyramidLevels -AutoSize
 
 if ($comparisonRows.Count -gt 0) {
     Write-Host "`n=== Pairwise Evaluation Timing ===" -ForegroundColor Cyan

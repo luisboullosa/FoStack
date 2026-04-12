@@ -3,7 +3,9 @@
 #include "GpuPipeline.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
@@ -220,6 +222,390 @@ namespace
         // different source images can push sums outside the valid range.
         return gpuClamp(result);
     }
+
+    struct ScopedStageTimer
+    {
+        explicit ScopedStageTimer(double* targetMs)
+            : m_targetMs(targetMs), m_started(std::chrono::steady_clock::now())
+        {
+        }
+
+        ~ScopedStageTimer()
+        {
+            if (!m_targetMs)
+            {
+                return;
+            }
+
+            const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_started).count();
+            *m_targetMs += elapsed;
+        }
+
+    private:
+        double* m_targetMs;
+        std::chrono::steady_clock::time_point m_started;
+    };
+
+    struct BenchmarkTelemetryFinalizer
+    {
+        explicit BenchmarkTelemetryFinalizer(FsBenchmarkTelemetry* telemetry)
+            : m_telemetry(telemetry)
+        {
+        }
+
+        ~BenchmarkTelemetryFinalizer()
+        {
+            if (!m_telemetry)
+            {
+                return;
+            }
+
+            std::uint64_t currentBytes = 0;
+            std::uint64_t peakBytes = 0;
+            gpuGetAllocationTelemetry(&currentBytes, &peakBytes);
+            m_telemetry->trackedGpuPeakBytes = static_cast<unsigned long long>(peakBytes);
+            m_telemetry->trackedGpuBytesAtExit = static_cast<unsigned long long>(currentBytes);
+        }
+
+    private:
+        FsBenchmarkTelemetry* m_telemetry;
+    };
+
+    int run_focus_stack_internal(const wchar_t* manifestPath,
+                                 wchar_t* errorBuffer,
+                                 int errorBufferChars,
+                                 FsBenchmarkTelemetry* telemetry)
+    {
+        if (telemetry)
+        {
+            *telemetry = {};
+            telemetry->stageTelemetryAvailable = 1;
+            gpuResetAllocationTelemetry();
+        }
+        BenchmarkTelemetryFinalizer telemetryFinalizer(telemetry);
+
+        if (!manifestPath)
+        {
+            copy_message(L"Manifest path was not provided.", errorBuffer, errorBufferChars);
+            return FsResultInvalidArgument;
+        }
+
+        auto manifest = read_file_text(manifestPath);
+        if (manifest.empty())
+        {
+            copy_message(L"Could not read the stack manifest.", errorBuffer, errorBufferChars);
+            return FsResultInvalidArgument;
+        }
+
+        auto output_wide  = extract_value(manifest, std::wregex(LR"json("output"\s*:\s*"([^"]+)")json", std::regex::icase));
+        auto output_fmt   = extract_value(manifest, std::wregex(LR"json("outputFormat"\s*:\s*"([^"]+)")json", std::regex::icase));
+        auto input_paths  = collect_input_paths(manifest);
+
+        if (input_paths.size() < 2)
+        {
+            copy_message(L"At least two input images are required.", errorBuffer, errorBufferChars);
+            return FsResultInvalidArgument;
+        }
+        if (output_wide.empty())
+        {
+            copy_message(L"No output path in manifest.", errorBuffer, errorBufferChars);
+            return FsResultInvalidArgument;
+        }
+
+        bool wants_jpg = (output_fmt == L"Jpg");
+        const int kEnergyRadius = std::clamp(extract_int_or_default(manifest, L"energyRadius", 7), 1, 15);
+        const float kBlendExponent = std::clamp(extract_float_or_default(manifest, L"blendExponent", 6.0f), 0.5f, 20.0f);
+        const bool kUseStackOrderDepthPrior = extract_bool_or_default(manifest, L"useStackOrderDepthPrior", false);
+        const std::wstring depthDirection = extract_string_or_default(manifest, L"stackOrderDirection", L"NearToFar");
+        const bool kNearToFarOrder = _wcsicmp(depthDirection.c_str(), L"FarToNear") != 0;
+        const float kDepthPriorStrength = std::clamp(extract_float_or_default(manifest, L"depthPriorStrength", 1.5f), 0.0f, 8.0f);
+
+        int deviceCount = 0;
+        cudaGetDeviceCount(&deviceCount);
+        if (deviceCount <= 0)
+        {
+            copy_message(L"No CUDA GPU detected.", errorBuffer, errorBufferChars);
+            return FsResultGpuNotAvailable;
+        }
+        cudaSetDevice(0);
+
+        int n = static_cast<int>(input_paths.size());
+        if (telemetry)
+        {
+            telemetry->imageCount = n;
+        }
+
+        std::vector<GpuLevel> gpuImages(n);
+        int refW = 0, refH = 0;
+
+        {
+            ScopedStageTimer timer(telemetry ? &telemetry->loadImagesMs : nullptr);
+            for (int i = 0; i < n; ++i)
+            {
+                HostImage host;
+                std::wstring loadErr;
+                if (!LoadImageWic(input_paths[i].c_str(), host, loadErr))
+                {
+                    copy_message(L"Failed to load image " + std::to_wstring(i + 1) + L": " + loadErr,
+                                 errorBuffer, errorBufferChars);
+                    for (int j = 0; j < i; ++j) gpuImages[j].free();
+                    return FsResultImageLoadFailed;
+                }
+
+                if (!gpuUploadU16(reinterpret_cast<const uint16_t*>(host.data.data()),
+                                  host.stride, host.width, host.height, gpuImages[i]))
+                {
+                    copy_message(L"GPU upload failed for image " + std::to_wstring(i + 1) + L".",
+                                 errorBuffer, errorBufferChars);
+                    for (int j = 0; j <= i; ++j) gpuImages[j].free();
+                    return FsResultImageLoadFailed;
+                }
+
+                if (i == 0) { refW = host.width; refH = host.height; }
+            }
+        }
+
+        {
+            ScopedStageTimer timer(telemetry ? &telemetry->resizeImagesMs : nullptr);
+            for (int i = 1; i < n; ++i)
+            {
+                if (gpuImages[i].width != refW || gpuImages[i].height != refH)
+                {
+                    GpuLevel resized;
+                    if (!gpuAllocLevel(resized, refW, refH) || !gpuResize(gpuImages[i], resized))
+                    {
+                        copy_message(L"Resize failed for image " + std::to_wstring(i + 1) + L".",
+                                     errorBuffer, errorBufferChars);
+                        for (auto& g : gpuImages) g.free();
+                        return FsResultImageLoadFailed;
+                    }
+                    gpuImages[i].free();
+                    gpuImages[i] = resized;
+                    if (telemetry)
+                    {
+                        telemetry->resizedImageCount += 1;
+                    }
+                }
+            }
+        }
+
+        int numLevels = computeNumLevels(refW, refH);
+        if (telemetry)
+        {
+            telemetry->pyramidLevels = numLevels;
+        }
+
+        std::vector<GpuLevel> accumLaplacian(numLevels + 1);
+        std::vector<float*>   accumSumW(numLevels + 1, nullptr);
+
+        {
+            std::vector<GpuLevel> gaussian, laplacian;
+            {
+                ScopedStageTimer timer(telemetry ? &telemetry->pyramidBuildMs : nullptr);
+                if (!buildGaussianPyramid(gpuImages[0], gaussian, numLevels))
+                {
+                    copy_message(L"Failed to build Gaussian pyramid for image 1.", errorBuffer, errorBufferChars);
+                    for (auto& g : gpuImages) g.free();
+                    return FsResultStackFailed;
+                }
+                gpuImages[0].free();
+
+                if (!buildLaplacianPyramid(gaussian, laplacian, numLevels))
+                {
+                    copy_message(L"Failed to build Laplacian pyramid for image 1.", errorBuffer, errorBufferChars);
+                    for (auto& g : gpuImages) g.free();
+                    return FsResultStackFailed;
+                }
+            }
+
+            for (int l = 0; l <= numLevels; ++l)
+            {
+                if (!gpuAllocLevel(accumLaplacian[l], laplacian[l].width, laplacian[l].height))
+                {
+                    copy_message(L"Accumulator alloc failed.", errorBuffer, errorBufferChars);
+                    for (auto& g : gpuImages) g.free();
+                    for (auto& a : accumLaplacian) a.free();
+                    return FsResultStackFailed;
+                }
+                size_t levelPixels = static_cast<size_t>(laplacian[l].width) * laplacian[l].height;
+                if (!gpuTrackedAllocBytes(reinterpret_cast<void**>(&accumSumW[l]), levelPixels * sizeof(float)))
+                {
+                    copy_message(L"Accumulator weight-map alloc failed.", errorBuffer, errorBufferChars);
+                    for (auto& g : gpuImages) g.free();
+                    for (auto& a : accumLaplacian) a.free();
+                    for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                    return FsResultStackFailed;
+                }
+                cudaMemset(accumSumW[l], 0, levelPixels * sizeof(float));
+
+                float* candEnergy = nullptr;
+                if (!gpuTrackedAllocBytes(reinterpret_cast<void**>(&candEnergy), levelPixels * sizeof(float)))
+                {
+                    copy_message(L"Focus-energy alloc failed.", errorBuffer, errorBufferChars);
+                    for (auto& g : gpuImages) g.free();
+                    for (auto& a : accumLaplacian) a.free();
+                    for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                    return FsResultStackFailed;
+                }
+
+                {
+                    ScopedStageTimer timer(telemetry ? &telemetry->focusMeasureMs : nullptr);
+                    if (!gpuComputeFocusEnergy(laplacian[l], candEnergy, kEnergyRadius))
+                    {
+                        gpuTrackedFreeBytes(candEnergy);
+                        copy_message(L"Focus-energy pass failed for image 1.", errorBuffer, errorBufferChars);
+                        for (auto& g : gpuImages) g.free();
+                        for (auto& a : accumLaplacian) a.free();
+                        for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                        return FsResultStackFailed;
+                    }
+                }
+                float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
+                float priorWeight = compute_stack_order_prior_weight(0, n, l, numLevels, kUseStackOrderDepthPrior, kNearToFarOrder, kDepthPriorStrength);
+                {
+                    ScopedStageTimer timer(telemetry ? &telemetry->fusionMs : nullptr);
+                    if (!gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], laplacian[l], candEnergy, levelExponent, priorWeight))
+                    {
+                        gpuTrackedFreeBytes(candEnergy);
+                        copy_message(L"Fusion accumulation failed for image 1.", errorBuffer, errorBufferChars);
+                        for (auto& g : gpuImages) g.free();
+                        for (auto& a : accumLaplacian) a.free();
+                        for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                        return FsResultStackFailed;
+                    }
+                }
+                gpuTrackedFreeBytes(candEnergy);
+                laplacian[l].free();
+            }
+        }
+
+        for (int i = 1; i < n; ++i)
+        {
+            std::vector<GpuLevel> gPyr, lPyr;
+            {
+                ScopedStageTimer timer(telemetry ? &telemetry->pyramidBuildMs : nullptr);
+                if (!buildGaussianPyramid(gpuImages[i], gPyr, numLevels) ||
+                    !buildLaplacianPyramid(gPyr, lPyr, numLevels))
+                {
+                    copy_message(L"Pyramid failed for image " + std::to_wstring(i + 1) + L".",
+                                 errorBuffer, errorBufferChars);
+                    for (auto& g : gpuImages) g.free();
+                    for (auto& a : accumLaplacian) a.free();
+                    for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                    return FsResultStackFailed;
+                }
+            }
+            gpuImages[i].free();
+
+            for (int l = 0; l <= numLevels; ++l)
+            {
+                size_t levelPixels = static_cast<size_t>(lPyr[l].width) * lPyr[l].height;
+                float* candEnergy = nullptr;
+                if (!gpuTrackedAllocBytes(reinterpret_cast<void**>(&candEnergy), levelPixels * sizeof(float)))
+                {
+                    copy_message(L"Focus-energy alloc failed.", errorBuffer, errorBufferChars);
+                    for (auto& g : gpuImages) g.free();
+                    for (auto& a : accumLaplacian) a.free();
+                    for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                    return FsResultStackFailed;
+                }
+
+                {
+                    ScopedStageTimer timer(telemetry ? &telemetry->focusMeasureMs : nullptr);
+                    if (!gpuComputeFocusEnergy(lPyr[l], candEnergy, kEnergyRadius))
+                    {
+                        gpuTrackedFreeBytes(candEnergy);
+                        copy_message(L"Focus-energy pass failed for image " + std::to_wstring(i + 1) + L".", errorBuffer, errorBufferChars);
+                        for (auto& g : gpuImages) g.free();
+                        for (auto& a : accumLaplacian) a.free();
+                        for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                        return FsResultStackFailed;
+                    }
+                }
+                float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
+                float priorWeight = compute_stack_order_prior_weight(i, n, l, numLevels, kUseStackOrderDepthPrior, kNearToFarOrder, kDepthPriorStrength);
+                {
+                    ScopedStageTimer timer(telemetry ? &telemetry->fusionMs : nullptr);
+                    if (!gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], lPyr[l], candEnergy, levelExponent, priorWeight))
+                    {
+                        gpuTrackedFreeBytes(candEnergy);
+                        copy_message(L"Fusion accumulation failed for image " + std::to_wstring(i + 1) + L".", errorBuffer, errorBufferChars);
+                        for (auto& g : gpuImages) g.free();
+                        for (auto& a : accumLaplacian) a.free();
+                        for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                        return FsResultStackFailed;
+                    }
+                }
+
+                gpuTrackedFreeBytes(candEnergy);
+                lPyr[l].free();
+            }
+        }
+
+        {
+            ScopedStageTimer timer(telemetry ? &telemetry->normalizeMs : nullptr);
+            for (int l = 0; l <= numLevels; ++l)
+            {
+                if (!gpuNormalizeFusionLevel(accumLaplacian[l], accumSumW[l]))
+                {
+                    copy_message(L"Fusion normalization failed.", errorBuffer, errorBufferChars);
+                    for (auto& a : accumLaplacian) a.free();
+                    for (auto& w : accumSumW) { if (w) gpuTrackedFreeBytes(w); }
+                    return FsResultStackFailed;
+                }
+                gpuTrackedFreeBytes(accumSumW[l]);
+                accumSumW[l] = nullptr;
+            }
+        }
+
+        GpuLevel result;
+        {
+            ScopedStageTimer timer(telemetry ? &telemetry->reconstructionMs : nullptr);
+            if (!reconstructFromPyramid(accumLaplacian, numLevels, result))
+            {
+                copy_message(L"Pyramid reconstruction failed.", errorBuffer, errorBufferChars);
+                for (auto& a : accumLaplacian) a.free();
+                return FsResultStackFailed;
+            }
+        }
+
+        HostImage output;
+        output.width          = result.width;
+        output.height         = result.height;
+        output.channels       = 3;
+        output.bitsPerChannel = 16;
+        output.stride         = result.width * 3 * 2;
+        output.data.resize(static_cast<size_t>(output.stride) * output.height);
+
+        {
+            ScopedStageTimer timer(telemetry ? &telemetry->downloadMs : nullptr);
+            if (!gpuDownloadU16(result, reinterpret_cast<uint16_t*>(output.data.data()), output.stride))
+            {
+                copy_message(L"GPU download failed.", errorBuffer, errorBufferChars);
+                result.free();
+                return FsResultExportFailed;
+            }
+        }
+        result.free();
+
+        std::wstring saveErr;
+        bool saved = false;
+        {
+            ScopedStageTimer timer(telemetry ? &telemetry->exportMs : nullptr);
+            saved = wants_jpg
+                ? SaveJpegWic(output_wide.c_str(), output, 95, saveErr)
+                : SaveTiffWic(output_wide.c_str(), output, saveErr);
+        }
+
+        if (!saved)
+        {
+            copy_message(L"Export failed: " + saveErr, errorBuffer, errorBufferChars);
+            return FsResultExportFailed;
+        }
+
+        copy_message(L"Focus stack completed successfully.", errorBuffer, errorBufferChars);
+        return FsResultSuccess;
+    }
 }
 
 // ===========================================================================
@@ -248,244 +634,19 @@ int FsGetVersion(wchar_t* buffer, int bufferChars)
 
 int FsRunFocusStack(const wchar_t* manifestPath, wchar_t* errorBuffer, int errorBufferChars)
 {
-    if (!manifestPath)
-    {
-        copy_message(L"Manifest path was not provided.", errorBuffer, errorBufferChars);
-        return FsResultInvalidArgument;
-    }
-
-    // --- Parse manifest ----------------------------------------------------
-    auto manifest = read_file_text(manifestPath);
-    if (manifest.empty())
-    {
-        copy_message(L"Could not read the stack manifest.", errorBuffer, errorBufferChars);
-        return FsResultInvalidArgument;
-    }
-
-    auto output_wide  = extract_value(manifest, std::wregex(LR"json("output"\s*:\s*"([^"]+)")json", std::regex::icase));
-    auto output_fmt   = extract_value(manifest, std::wregex(LR"json("outputFormat"\s*:\s*"([^"]+)")json", std::regex::icase));
-    auto align_flag   = extract_value(manifest, std::wregex(LR"json("alignBeforeStack"\s*:\s*(true|false))json", std::regex::icase));
-    auto input_paths  = collect_input_paths(manifest);
-
-    if (input_paths.size() < 2)
-    {
-        copy_message(L"At least two input images are required.", errorBuffer, errorBufferChars);
-        return FsResultInvalidArgument;
-    }
-    if (output_wide.empty())
-    {
-        copy_message(L"No output path in manifest.", errorBuffer, errorBufferChars);
-        return FsResultInvalidArgument;
-    }
-
-    bool wants_jpg = (output_fmt == L"Jpg");
-    const int kEnergyRadius = std::clamp(extract_int_or_default(manifest, L"energyRadius", 7), 1, 15);
-    const float kBlendExponent = std::clamp(extract_float_or_default(manifest, L"blendExponent", 6.0f), 0.5f, 20.0f);
-    const bool kUseStackOrderDepthPrior = extract_bool_or_default(manifest, L"useStackOrderDepthPrior", false);
-    const std::wstring depthDirection = extract_string_or_default(manifest, L"stackOrderDirection", L"NearToFar");
-    const bool kNearToFarOrder = _wcsicmp(depthDirection.c_str(), L"FarToNear") != 0;
-    const float kDepthPriorStrength = std::clamp(extract_float_or_default(manifest, L"depthPriorStrength", 1.5f), 0.0f, 8.0f);
-
-    // --- GPU check ---------------------------------------------------------
-    int deviceCount = 0;
-    cudaGetDeviceCount(&deviceCount);
-    if (deviceCount <= 0)
-    {
-        copy_message(L"No CUDA GPU detected.", errorBuffer, errorBufferChars);
-        return FsResultGpuNotAvailable;
-    }
-    cudaSetDevice(0);
-
-    // --- Load all images via WIC and upload to GPU -------------------------
-    int n = static_cast<int>(input_paths.size());
-    std::vector<GpuLevel> gpuImages(n);
-    int refW = 0, refH = 0;
-
-    for (int i = 0; i < n; ++i)
-    {
-        HostImage host;
-        std::wstring loadErr;
-        if (!LoadImageWic(input_paths[i].c_str(), host, loadErr))
-        {
-            copy_message(L"Failed to load image " + std::to_wstring(i + 1) + L": " + loadErr,
-                         errorBuffer, errorBufferChars);
-            for (int j = 0; j < i; ++j) gpuImages[j].free();
-            return FsResultImageLoadFailed;
-        }
-
-        if (!gpuUploadU16(reinterpret_cast<const uint16_t*>(host.data.data()),
-                          host.stride, host.width, host.height, gpuImages[i]))
-        {
-            copy_message(L"GPU upload failed for image " + std::to_wstring(i + 1) + L".",
-                         errorBuffer, errorBufferChars);
-            for (int j = 0; j <= i; ++j) gpuImages[j].free();
-            return FsResultImageLoadFailed;
-        }
-
-        if (i == 0) { refW = host.width; refH = host.height; }
-    }
-
-    // --- Resize mismatched images to reference dimensions ------------------
-    for (int i = 1; i < n; ++i)
-    {
-        if (gpuImages[i].width != refW || gpuImages[i].height != refH)
-        {
-            GpuLevel resized;
-            if (!gpuAllocLevel(resized, refW, refH) || !gpuResize(gpuImages[i], resized))
-            {
-                copy_message(L"Resize failed for image " + std::to_wstring(i + 1) + L".",
-                             errorBuffer, errorBufferChars);
-                for (auto& g : gpuImages) g.free();
-                return FsResultImageLoadFailed;
-            }
-            gpuImages[i].free();
-            gpuImages[i] = resized;
-        }
-    }
-
-    // --- Laplacian pyramid focus stacking ----------------------------------
-    int numLevels = computeNumLevels(refW, refH);
-
-    // Allocate accumulators for weighted fusion: accum = sum(w * laplacian), sumW = sum(w).
-    std::vector<GpuLevel> accumLaplacian(numLevels + 1);
-    std::vector<float*>   accumSumW(numLevels + 1, nullptr);
-
-    // Pre-allocate accumulator levels — we need to know dimensions from the first image's pyramid.
-    {
-        std::vector<GpuLevel> gaussian, laplacian;
-        if (!buildGaussianPyramid(gpuImages[0], gaussian, numLevels))
-        {
-            copy_message(L"Failed to build Gaussian pyramid for image 1.", errorBuffer, errorBufferChars);
-            for (auto& g : gpuImages) g.free();
-            return FsResultStackFailed;
-        }
-        gpuImages[0].free();
-
-        if (!buildLaplacianPyramid(gaussian, laplacian, numLevels))
-        {
-            copy_message(L"Failed to build Laplacian pyramid for image 1.", errorBuffer, errorBufferChars);
-            for (auto& g : gpuImages) g.free();
-            return FsResultStackFailed;
-        }
-
-        for (int l = 0; l <= numLevels; ++l)
-        {
-            // Allocate and zero the accumulator and weight maps
-            if (!gpuAllocLevel(accumLaplacian[l], laplacian[l].width, laplacian[l].height))
-            {
-                copy_message(L"Accumulator alloc failed.", errorBuffer, errorBufferChars);
-                for (auto& g : gpuImages) g.free();
-                for (auto& a : accumLaplacian) a.free();
-                return FsResultStackFailed;
-            }
-            size_t levelPixels = static_cast<size_t>(laplacian[l].width) * laplacian[l].height;
-            cudaMalloc(&accumSumW[l], levelPixels * sizeof(float));
-            cudaMemset(accumSumW[l], 0, levelPixels * sizeof(float));
-
-            // Accumulate first image.
-            // For the coarsest level (Gaussian base, not Laplacian), use equal weights
-            // since its "energy" reflects brightness, not focus quality.
-            float* candEnergy = nullptr;
-            cudaMalloc(&candEnergy, levelPixels * sizeof(float));
-            gpuComputeFocusEnergy(laplacian[l], candEnergy, kEnergyRadius);
-            float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
-            float priorWeight = compute_stack_order_prior_weight(0, n, l, numLevels, kUseStackOrderDepthPrior, kNearToFarOrder, kDepthPriorStrength);
-            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], laplacian[l], candEnergy, levelExponent, priorWeight);
-            cudaFree(candEnergy);
-            laplacian[l].free();
-        }
-    }
-
-    // Process remaining images: build pyramid, accumulate weighted contribution.
-    for (int i = 1; i < n; ++i)
-    {
-        std::vector<GpuLevel> gPyr, lPyr;
-        if (!buildGaussianPyramid(gpuImages[i], gPyr, numLevels) ||
-            !buildLaplacianPyramid(gPyr, lPyr, numLevels))
-        {
-            copy_message(L"Pyramid failed for image " + std::to_wstring(i + 1) + L".",
-                         errorBuffer, errorBufferChars);
-            for (auto& g : gpuImages) g.free();
-            for (auto& a : accumLaplacian) a.free();
-            for (auto& w : accumSumW) { if (w) cudaFree(w); }
-            return FsResultStackFailed;
-        }
-        gpuImages[i].free();
-
-        for (int l = 0; l <= numLevels; ++l)
-        {
-            size_t levelPixels = static_cast<size_t>(lPyr[l].width) * lPyr[l].height;
-            float* candEnergy = nullptr;
-            cudaMalloc(&candEnergy, levelPixels * sizeof(float));
-
-            gpuComputeFocusEnergy(lPyr[l], candEnergy, kEnergyRadius);
-            float levelExponent = (l == numLevels) ? 0.0f : kBlendExponent;
-            float priorWeight = compute_stack_order_prior_weight(i, n, l, numLevels, kUseStackOrderDepthPrior, kNearToFarOrder, kDepthPriorStrength);
-            gpuAccumFusionLevel(accumLaplacian[l], accumSumW[l], lPyr[l], candEnergy, levelExponent, priorWeight);
-
-            cudaFree(candEnergy);
-            lPyr[l].free();
-        }
-    }
-
-    // Normalize: accum /= sumW  for each level.
-    for (int l = 0; l <= numLevels; ++l)
-    {
-        gpuNormalizeFusionLevel(accumLaplacian[l], accumSumW[l]);
-        cudaFree(accumSumW[l]);
-        accumSumW[l] = nullptr;
-    }
-
-    // --- Reconstruct from fused Laplacian pyramid --------------------------
-    GpuLevel result;
-    if (!reconstructFromPyramid(accumLaplacian, numLevels, result))
-    {
-        copy_message(L"Pyramid reconstruction failed.", errorBuffer, errorBufferChars);
-        for (auto& a : accumLaplacian) a.free();
-        return FsResultStackFailed;
-    }
-
-    // --- Download and save -------------------------------------------------
-    HostImage output;
-    output.width          = result.width;
-    output.height         = result.height;
-    output.channels       = 3;
-    output.bitsPerChannel = 16;
-    output.stride         = result.width * 3 * 2;
-    output.data.resize(static_cast<size_t>(output.stride) * output.height);
-
-    if (!gpuDownloadU16(result, reinterpret_cast<uint16_t*>(output.data.data()), output.stride))
-    {
-        copy_message(L"GPU download failed.", errorBuffer, errorBufferChars);
-        result.free();
-        return FsResultExportFailed;
-    }
-    result.free();
-
-    std::wstring saveErr;
-    bool saved = wants_jpg
-        ? SaveJpegWic(output_wide.c_str(), output, 95, saveErr)
-        : SaveTiffWic(output_wide.c_str(), output, saveErr);
-
-    if (!saved)
-    {
-        copy_message(L"Export failed: " + saveErr, errorBuffer, errorBufferChars);
-        return FsResultExportFailed;
-    }
-
-    copy_message(L"Focus stack completed successfully.", errorBuffer, errorBufferChars);
-    return FsResultSuccess;
+    return run_focus_stack_internal(manifestPath, errorBuffer, errorBufferChars, nullptr);
 }
 
 int FsBenchmarkRun(const wchar_t* manifestPath,
                    wchar_t* errorBuffer, int errorBufferChars,
-                   double* elapsedMs)
+                   double* elapsedMs,
+                   FsBenchmarkTelemetry* telemetry)
 {
     LARGE_INTEGER freq, start, end;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);
 
-    int result = FsRunFocusStack(manifestPath, errorBuffer, errorBufferChars);
+    int result = run_focus_stack_internal(manifestPath, errorBuffer, errorBufferChars, telemetry);
 
     QueryPerformanceCounter(&end);
 

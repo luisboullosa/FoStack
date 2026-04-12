@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <cuda_runtime.h>
 #include <vector>
 
@@ -14,11 +15,18 @@ struct GpuLevel
     size_t planeBytes() const { return static_cast<size_t>(width) * height * sizeof(float); }
     size_t totalBytes() const { return planeBytes() * channels; }
     int    pitchBytes() const { return width * static_cast<int>(sizeof(float)); }
-    void   free()             { if (d_data) { cudaFree(d_data); d_data = nullptr; } }
+    void   free();
 };
 
 // Allocate a GpuLevel.
 bool gpuAllocLevel(GpuLevel& level, int w, int h);
+void gpuFreeLevel(GpuLevel& level);
+
+// Tracked GPU allocation helpers for benchmark telemetry.
+bool gpuTrackedAllocBytes(void** ptr, size_t bytes);
+void gpuTrackedFreeBytes(void* ptr);
+void gpuResetAllocationTelemetry();
+void gpuGetAllocationTelemetry(std::uint64_t* currentBytes, std::uint64_t* peakBytes);
 
 // Upload interleaved uint16 RGB host buffer to planar float32 GPU buffer (normalized 0..1).
 bool gpuUploadU16(const uint16_t* hostRgb, int stride, int w, int h, GpuLevel& dst);

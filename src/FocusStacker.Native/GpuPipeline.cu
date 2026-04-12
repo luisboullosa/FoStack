@@ -9,6 +9,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <unordered_map>
+
+namespace
+{
+    std::mutex g_allocationMutex;
+    std::unordered_map<void*, std::uint64_t> g_allocationSizes;
+    std::uint64_t g_currentTrackedGpuBytes = 0;
+    std::uint64_t g_peakTrackedGpuBytes = 0;
+}
 
 // Default NPP stream context (uses device 0 default stream).
 static NppStreamContext getNppCtx()
@@ -43,15 +54,93 @@ static NppStreamContext getNppCtx()
 // ---------------------------------------------------------------------------
 //  GPU allocation
 // ---------------------------------------------------------------------------
+bool gpuTrackedAllocBytes(void** ptr, size_t bytes)
+{
+    if (ptr == nullptr)
+    {
+        return false;
+    }
+
+    cudaError_t error = cudaMalloc(ptr, bytes);
+    if (error != cudaSuccess)
+    {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(g_allocationMutex);
+    g_allocationSizes[*ptr] = static_cast<std::uint64_t>(bytes);
+    g_currentTrackedGpuBytes += static_cast<std::uint64_t>(bytes);
+    g_peakTrackedGpuBytes = std::max(g_peakTrackedGpuBytes, g_currentTrackedGpuBytes);
+    return true;
+}
+
+void gpuTrackedFreeBytes(void* ptr)
+{
+    if (ptr == nullptr)
+    {
+        return;
+    }
+
+    cudaError_t error = cudaFree(ptr);
+    if (error != cudaSuccess)
+    {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(g_allocationMutex);
+    auto it = g_allocationSizes.find(ptr);
+    if (it != g_allocationSizes.end())
+    {
+        g_currentTrackedGpuBytes -= it->second;
+        g_allocationSizes.erase(it);
+    }
+}
+
+void gpuResetAllocationTelemetry()
+{
+    std::lock_guard<std::mutex> lock(g_allocationMutex);
+    g_allocationSizes.clear();
+    g_currentTrackedGpuBytes = 0;
+    g_peakTrackedGpuBytes = 0;
+}
+
+void gpuGetAllocationTelemetry(std::uint64_t* currentBytes, std::uint64_t* peakBytes)
+{
+    std::lock_guard<std::mutex> lock(g_allocationMutex);
+    if (currentBytes)
+    {
+        *currentBytes = g_currentTrackedGpuBytes;
+    }
+    if (peakBytes)
+    {
+        *peakBytes = g_peakTrackedGpuBytes;
+    }
+}
+
 bool gpuAllocLevel(GpuLevel& level, int w, int h)
 {
     level.width    = w;
     level.height   = h;
     level.channels = 3;
     level.d_data   = nullptr;
-    CUDA_CHECK(cudaMalloc(&level.d_data, level.totalBytes()));
+    if (!gpuTrackedAllocBytes(reinterpret_cast<void**>(&level.d_data), level.totalBytes()))
+        return false;
     CUDA_CHECK(cudaMemset(level.d_data, 0, level.totalBytes()));
     return true;
+}
+
+void gpuFreeLevel(GpuLevel& level)
+{
+    if (level.d_data)
+    {
+        gpuTrackedFreeBytes(level.d_data);
+        level.d_data = nullptr;
+    }
+}
+
+void GpuLevel::free()
+{
+    gpuFreeLevel(*this);
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +174,8 @@ bool gpuUploadU16(const uint16_t* hostRgb, int stride, int w, int h, GpuLevel& d
     // Upload host buffer to a temporary GPU buffer
     size_t hostBytes = static_cast<size_t>(stride) * h;
     uint16_t* d_src = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_src, hostBytes));
+    if (!gpuTrackedAllocBytes(reinterpret_cast<void**>(&d_src), hostBytes))
+        return false;
     CUDA_CHECK(cudaMemcpy(d_src, hostRgb, hostBytes, cudaMemcpyHostToDevice));
 
     size_t planePixels = static_cast<size_t>(w) * h;
@@ -99,7 +189,7 @@ bool gpuUploadU16(const uint16_t* hostRgb, int stride, int w, int h, GpuLevel& d
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaDeviceSynchronize());
 
-    cudaFree(d_src);
+    gpuTrackedFreeBytes(d_src);
     return true;
 }
 
@@ -131,7 +221,8 @@ bool gpuDownloadU16(const GpuLevel& src, uint16_t* hostRgb, int stride)
 {
     size_t hostBytes = static_cast<size_t>(stride) * src.height;
     uint16_t* d_dst = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_dst, hostBytes));
+    if (!gpuTrackedAllocBytes(reinterpret_cast<void**>(&d_dst), hostBytes))
+        return false;
 
     size_t planePixels = static_cast<size_t>(src.width) * src.height;
     const float* srcR = src.d_data;
@@ -145,7 +236,7 @@ bool gpuDownloadU16(const GpuLevel& src, uint16_t* hostRgb, int stride)
     CUDA_CHECK(cudaDeviceSynchronize());
 
     CUDA_CHECK(cudaMemcpy(hostRgb, d_dst, hostBytes, cudaMemcpyDeviceToHost));
-    cudaFree(d_dst);
+    gpuTrackedFreeBytes(d_dst);
     return true;
 }
 

@@ -213,9 +213,9 @@ Rules:
             }
         }
 
-        var scoreMatch = Regex.Match(responseText, "\"score\"\s*:\s*(\d+)", RegexOptions.IgnoreCase);
-        var summaryMatch = Regex.Match(responseText, "\"summary\"\s*:\s*\"(?<value>.*?)\"", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        var issuesMatch = Regex.Match(responseText, "\"issues\"\s*:\s*(?<value>\".*?\"|\[.*?\])", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var scoreMatch = Regex.Match(responseText, @"""score""\s*:\s*(\d+)", RegexOptions.IgnoreCase);
+        var summaryMatch = Regex.Match(responseText, @"""summary""\s*:\s*""(?<value>.*?)""", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var issuesMatch = Regex.Match(responseText, @"""issues""\s*:\s*(?<value>"".*?""|\[.*?\])", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         if (scoreMatch.Success || summaryMatch.Success || issuesMatch.Success)
         {
             var issues = issuesMatch.Success
