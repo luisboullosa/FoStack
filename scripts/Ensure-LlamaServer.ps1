@@ -1,8 +1,8 @@
 param(
     [int]$Port = 8082,
-    [string]$ServerPath = "D:\Tools\llama.cpp-cuda\build-cuda\bin\Release\llama-server.exe",
-    [string]$ModelPath = "D:\Models\MiniCPM-V-4\ggml-model-Q5_K_M.gguf",
-    [string]$MmprojPath = "D:\Models\MiniCPM-V-4\mmproj-model-f16.gguf",
+    [string]$ServerPath = $(if ($env:LLAMA_SERVER_PATH) { $env:LLAMA_SERVER_PATH } else { "llama-server" }),
+    [string]$ModelPath = $env:LLAMA_MODEL_PATH,
+    [string]$MmprojPath = $env:LLAMA_MMPROJ_PATH,
     [int]$ReadyTimeoutSeconds = 60
 )
 
@@ -25,12 +25,19 @@ if (Test-EvalEndpointReady -Url $modelsUrl) {
     exit 0
 }
 
-if (-not (Test-Path $ServerPath)) {
-    throw "llama-server.exe not found at $ServerPath"
+$resolvedServer = if (Test-Path $ServerPath) {
+    $ServerPath
+} else {
+    $cmd = Get-Command $ServerPath -ErrorAction SilentlyContinue
+    if ($cmd) { $cmd.Source } else { $null }
 }
 
-if (-not (Test-Path $ModelPath)) {
-    throw "Model GGUF not found at $ModelPath"
+if ([string]::IsNullOrWhiteSpace($resolvedServer)) {
+    throw "llama-server executable not found ('$ServerPath'). Add llama-server to PATH, pass -ServerPath, or set LLAMA_SERVER_PATH."
+}
+
+if ([string]::IsNullOrWhiteSpace($ModelPath) -or -not (Test-Path $ModelPath)) {
+    throw "Model GGUF not found ('$ModelPath'). Pass -ModelPath or set LLAMA_MODEL_PATH."
 }
 
 $listeners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
@@ -45,11 +52,11 @@ $llamaArgs = @(
     "--no-warmup"
 )
 
-if (Test-Path $MmprojPath) {
+if (-not [string]::IsNullOrWhiteSpace($MmprojPath) -and (Test-Path $MmprojPath)) {
     $llamaArgs += @("--mmproj", $MmprojPath)
 }
 
-Start-Process -FilePath $ServerPath -ArgumentList $llamaArgs -WindowStyle Minimized | Out-Null
+Start-Process -FilePath $resolvedServer -ArgumentList $llamaArgs -WindowStyle Minimized | Out-Null
 
 $deadline = (Get-Date).AddSeconds($ReadyTimeoutSeconds)
 while ((Get-Date) -lt $deadline) {

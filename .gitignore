@@ -1,5 +1,6 @@
 # Build outputs
 artifacts/
+build/
 bin/
 obj/
 *.dll
@@ -9,6 +10,11 @@ obj/
 *.lib
 *.exp
 *.ilk
+
+# Python virtual environments
+.venv/
+__pycache__/
+*.pyc
 
 # IDE
 .vs/
@@ -38,4 +44,7 @@ external/cuvi/
 
 # Local developer environment helpers
 *.local.ps1
-.env.local
+*.local.*
+.env
+.env.*
+!.env.example
