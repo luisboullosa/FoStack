@@ -9,6 +9,30 @@
 
 ---
 
+## Showcase
+
+### Before & After (Single Frame vs. 62-Frame Stack)
+
+![Before and after vertical wipe comparison](docs/images/before-after.gif)
+
+### 1. Pre-Stack Input Slices (6 of 62 Frames)
+
+Each macro capture has a razor-thin focal plane across the subject:
+
+![Pre-stack input gallery showing 6 of 62 focus-bracketed frames](docs/images/pre-stack-gallery.jpg)
+
+### 2. Desktop Interface
+
+![FoStack WPF desktop interface with side-by-side comparison](docs/images/app-interface.jpg)
+
+### 3. Stacked Result (`CUSTOM` CUDA + NPP Backend)
+
+All 62 16-bit TIFF frames fused on GPU via Laplacian-pyramid weighted accumulation:
+
+![Final focus-stacked macro result produced by FoStack](docs/images/stacked-result.jpg)
+
+---
+
 ## Key Features
 
 - **Custom CUDA + NPP Focus-Stacking Engine (`CUSTOM`):** In-repo 16-bit Laplacian-pyramid focus-stacking pipeline with planar float32 GPU buffers, weighted energy accumulation fusion, optional stack-order depth prior, and WIC-based 16-bit TIFF / JPG export.
@@ -109,11 +133,13 @@ Test scripts run against user-supplied image stacks placed under `tests/images/<
 
 ---
 
-## Input / Output & Current Limitations
+## Current Issues & Known Limitations
 
-- **Supported inputs:** `.tif`, `.tiff`, `.dng` (for Nikon `.nef` workflows, convert to DNG or TIFF first).
-- **Outputs:** 16-bit `.tif` (archive) or `.jpg` (delivery).
-- **CUVI alignment fallback:** Non-aligned `CUVI` stacking works for benchmarking, but `CUVI` ECC alignment is intentionally bypassed (falling back to safe unaligned stacking) because isolated probing (`tests/Test-CuviAlignmentProbe.ps1`) reproduced vendor access violations on grayscale inputs.
+- **No GPU frame alignment in `CUSTOM` yet:** The `CUSTOM` CUDA/NPP backend currently stacks frames without geometric alignment. Tripod-mounted stacks with minimal focus breathing merge cleanly, while handheld or high-breathing sequences can show halos or ghosting.
+- **`CUVI` ECC alignment bypassed:** Non-aligned `CUVI` stacking works for benchmarking, but `CUVI` ECC alignment is intentionally skipped (falling back to unaligned stacking) because isolated probing (`tests/Test-CuviAlignmentProbe.ps1`) reproduced vendor access violations on grayscale inputs.
+- **RAW / `.dng` ingestion constraints:** Direct Nikon `.nef` decoding is deferred in v1 (convert to `.tif` or `.dng` first). Some `.dng` stacks can exhibit color or halo artifacts depending on Windows Imaging Component (WIC) codec decoding; 16-bit `.tif` exports currently produce the most consistent results.
+- **Heuristic runtime estimator:** Preflight duration estimates in the UI are still heuristic-only rather than learning from persistent machine-local benchmark history (see [docs/performance.md](docs/performance.md)).
+- **Platform & hardware scope:** Windows 10/11 (WPF + WIC) and an NVIDIA CUDA-capable GPU are required; there is no CPU fallback or cross-platform build yet.
 
 ---
 
