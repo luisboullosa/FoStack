@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 <#
 .SYNOPSIS
     Extracts focus distance metadata from NEF (Nikon RAW) files using ExifTool.
