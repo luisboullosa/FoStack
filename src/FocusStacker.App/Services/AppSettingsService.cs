@@ -87,7 +87,7 @@ public sealed class LlmIntegrationSettings
 
     public string SelectedModel { get; set; } = "minicpm-v";
 
-    public string LlamaCppBaseUrl { get; set; } = "http://127.0.0.1:8080/v1";
+    public string LlamaCppBaseUrl { get; set; } = "http://127.0.0.1:8082/v1";
 
     public string LlamaCppExecutablePath { get; set; } = string.Empty;
 

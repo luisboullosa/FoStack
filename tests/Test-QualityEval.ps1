@@ -1,14 +1,14 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Uses a local Ollama vision model (gemma3:12b) to evaluate focus-
+    Uses a local Llama.cpp vision model (gemma3:12b) to evaluate focus-
     stacking output quality, comparing CUVI (reference) and Custom
     backend results. Provides structured feedback useful for
     parameter tuning of the custom pipeline.
 .NOTES
     Requires:
       - PowerShell 7+ (pwsh)
-      - Ollama running locally on port 11434 with a vision model
+      - Llama.cpp running locally on port 8082 with a vision model
       - Both backends built (artifacts\native-cuvi, artifacts\native-custom)
       - Image sets under tests\images\<setname>\
     Usage:
@@ -25,7 +25,7 @@ $root       = Split-Path $PSScriptRoot -Parent
 $evalOut    = "$root\tests\output\eval"
 $runner     = "$root\tests\runner"
 $imagesRoot = "$root\tests\images"
-$ollamaUrl  = "http://localhost:11434/api/generate"
+$llamaCppUrl = "http://127.0.0.1:8082/v1"
 $benchmarkMaxDimension = 1000
 
 function Resolve-CuviBinPath {
@@ -144,7 +144,7 @@ function Convert-ToJpeg {
 #  Ollama vision API
 # -----------------------------------------------------------------------
 
-function Invoke-OllamaVision {
+function Invoke-LlamaCppVision {
     param(
         [string]   $Prompt,
         [string[]] $ImagePaths,
@@ -152,27 +152,41 @@ function Invoke-OllamaVision {
         [int]      $MaxTok    = $MaxTokens
     )
 
-    # Encode images as base64
-    $images = @()
-    foreach ($img in $ImagePaths) {
-        $bytes = [System.IO.File]::ReadAllBytes($img)
-        $images += [Convert]::ToBase64String($bytes)
+    # Build content array with text and images
+    $content = @(
+        @{
+            type = 'text'
+            text = $Prompt
+        }
+    )
+
+    # Encode images as base64 and add to content
+    foreach ($imagePath in $ImagePaths) {
+        $bytes = [System.IO.File]::ReadAllBytes($imagePath)
+        $content += @{
+            type = 'image_url'
+            image_url = @{
+                url = "data:image/jpeg;base64,$([Convert]::ToBase64String($bytes))"
+            }
+        }
     }
 
+    # Use OpenAI-compatible chat/completions format
     $body = @{
-        model  = $ModelName
-        prompt = $Prompt
-        images = $images
-        stream = $false
-        options = @{
-            num_predict = $MaxTok
-            temperature = 0.3
-        }
-    } | ConvertTo-Json -Depth 4
+        model = $ModelName
+        messages = @(
+            @{
+                role = 'user'
+                content = $content
+            }
+        )
+        max_tokens = $MaxTok
+        temperature = 0.3
+    } | ConvertTo-Json -Depth 10
 
-    $response = Invoke-RestMethod -Uri $ollamaUrl -Method Post -Body $body -ContentType "application/json" -TimeoutSec 300
+    $response = Invoke-RestMethod -Uri "$llamaCppUrl/chat/completions" -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 300
 
-    return $response.response
+    return $response.choices[0].message.content
 }
 
 # -----------------------------------------------------------------------
@@ -257,13 +271,13 @@ PARAMETER_SUGGESTIONS:
 #  Main
 # -----------------------------------------------------------------------
 
-Write-Host "`n=== Focus Stack Quality Evaluation (Ollama: $Model) ===" -ForegroundColor Cyan
+Write-Host "`n=== Focus Stack Quality Evaluation (Llama.cpp: $Model) ===" -ForegroundColor Cyan
 
-# Verify Ollama is reachable
+# Verify llama.cpp is reachable
 try {
-    $null = Invoke-RestMethod -Uri "http://localhost:11434/api/tags" -TimeoutSec 5
+    $null = Invoke-RestMethod -Uri "$llamaCppUrl/models" -TimeoutSec 5
 } catch {
-    Write-Error "Ollama not reachable at localhost:11434. Is it running?"
+    Write-Error "llama.cpp not reachable at $llamaCppUrl. Is it running?"
     return
 }
 
@@ -328,7 +342,7 @@ foreach ($set in $imageSets) {
     # Individual evaluations
     foreach ($be in $stackedJpegs.Keys) {
         Write-Host "  [$be] Evaluating with $Model..." -NoNewline
-        $eval = Invoke-OllamaVision -Prompt $singleImagePrompt -ImagePaths @($stackedJpegs[$be])
+        $eval = Invoke-LlamaCppVision -Prompt $singleImagePrompt -ImagePaths @($stackedJpegs[$be])
         Write-Host " done" -ForegroundColor Green
 
         $evalFile = "$evalOut\eval_${be}_$($set.Name)_single.txt"
@@ -353,7 +367,7 @@ foreach ($set in $imageSets) {
     # Side-by-side comparison (if both backends produced output)
     if ($stackedJpegs.ContainsKey("CUVI") -and $stackedJpegs.ContainsKey("CUSTOM")) {
         Write-Host "`n  [COMPARISON] Analyzing CUVI vs CUSTOM..." -NoNewline
-        $compEval = Invoke-OllamaVision `
+        $compEval = Invoke-LlamaCppVision `
             -Prompt $comparisonPrompt `
             -ImagePaths @($stackedJpegs["CUVI"], $stackedJpegs["CUSTOM"])
         Write-Host " done" -ForegroundColor Green

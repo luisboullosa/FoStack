@@ -721,12 +721,12 @@ function Get-RunnerArgs {
         [bool]$IncludeAlign = $false
     )
 
-    $args = $BaseArguments + @("--max-dimension", "$MaxDimension")
+    $commandArgs = $BaseArguments + @("--max-dimension", "$MaxDimension")
     if ($IncludeAlign) {
-        $args += '--align'
+        $commandArgs += '--align'
     }
 
-    return $args
+    return $commandArgs
 }
 
 function Get-OutputDimensions([string]$path) {
@@ -865,7 +865,7 @@ function Invoke-OpenAiVisionEval {
     }
 }
 
-function Parse-ArtifactEvaluation {
+function ConvertFrom-ArtifactEvaluation {
     param([string]$ResponseText)
 
     if ([string]::IsNullOrWhiteSpace($ResponseText)) {
@@ -1039,7 +1039,7 @@ foreach ($set in $imageSets) {
             $lastEvalContent = $evalResult.Content
 
             $artifactResult = Invoke-OpenAiVisionEval -Prompt $artifactEvalPrompt -ImagePaths @($jpegOut)
-            $artifactEvaluation = Parse-ArtifactEvaluation -ResponseText $artifactResult.Content
+            $artifactEvaluation = ConvertFrom-ArtifactEvaluation -ResponseText $artifactResult.Content
             $artifactScores += $artifactEvaluation.ArtifactScore
             if (-not [string]::IsNullOrWhiteSpace($artifactEvaluation.ArtifactSummary)) {
                 $artifactSummaries += $artifactEvaluation.ArtifactSummary

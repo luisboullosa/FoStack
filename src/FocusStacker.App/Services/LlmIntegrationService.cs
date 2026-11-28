@@ -750,7 +750,7 @@ public sealed class LlmIntegrationService
     {
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedUri))
         {
-            return new Uri("http://127.0.0.1:8080/v1", UriKind.Absolute);
+            return new Uri("http://127.0.0.1:8082/v1", UriKind.Absolute);
         }
 
         var builder = new UriBuilder(parsedUri)
