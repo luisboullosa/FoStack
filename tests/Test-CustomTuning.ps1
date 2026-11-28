@@ -207,11 +207,11 @@ function Write-TuningMatrixArtifacts {
     $matrixLines = New-Object System.Collections.Generic.List[string]
     $matrixLines.Add('# Custom Tuning Matrix')
     $matrixLines.Add('')
-    $matrixLines.Add('| Set | Candidate | Energy | Blend | Prior | Direction | Prior Strength | LLM | Artifact | Tie | Combined | Detail | Contrast | Halo | Seam | Double Edge | Phase | Focus Distance | Focal Length | Best |')
-    $matrixLines.Add('| --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |')
+    $matrixLines.Add('| Set | Candidate | Energy | Blend | Prior | Direction | Prior Strength | LLM | Artifact | Tie | Combined | Native Load | Native Pyramid | Native Focus | Native Fusion | Native Peak MiB | Detail | Contrast | Halo | Seam | Double Edge | Phase | Focus Distance | Focal Length | Best |')
+    $matrixLines.Add('| --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |')
     foreach ($row in $SummaryRows) {
         $matrixLines.Add(
-            ('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11} | {12} | {13} | {14} | {15} | {16} | {17} | {18} | {19} |' -f
+            ('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11} | {12} | {13} | {14} | {15} | {16} | {17} | {18} | {19} | {20} | {21} | {22} | {23} | {24} |' -f
                 $row.SetName,
                 $row.CandidateName,
                 $row.EnergyRadius,
@@ -223,6 +223,11 @@ function Write-TuningMatrixArtifacts {
                 (Format-NullableNumber $row.ArtifactScore 'F1'),
                 (Format-NullableNumber $row.DeterministicTieBreakScore 'F1'),
                 (Format-NullableNumber $row.CombinedScore 'F1'),
+                (Format-NullableNumber $row.NativeLoadMs 'F1'),
+                (Format-NullableNumber $row.NativePyramidMs 'F1'),
+                (Format-NullableNumber $row.NativeFocusMs 'F1'),
+                (Format-NullableNumber $row.NativeFusionMs 'F1'),
+                (Format-NullableNumber $row.NativeTrackedGpuPeakMiB 'F2'),
                 (Format-NullableNumber $row.DetailLaplacianMean 'F4'),
                 (Format-NullableNumber $row.LocalContrastMean 'F4'),
                 (Format-NullableNumber $row.HaloPenalty 'F6'),
@@ -248,16 +253,21 @@ function Write-TuningMatrixArtifacts {
         $heatmapLines.Add('')
         $heatmapLines.Add(('Focus distance: {0} | Focal length: {1}' -f $focusReference, $focalReference))
         $heatmapLines.Add('')
-        $heatmapLines.Add('| Candidate | LLM | Artifact | Tie | Combined | Detail | Contrast | Halo | Seam | Double Edge | Phase | Best |')
-        $heatmapLines.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+        $heatmapLines.Add('| Candidate | LLM | Artifact | Tie | Combined | Native Load | Native Pyramid | Native Focus | Native Fusion | Native Peak | Detail | Contrast | Halo | Seam | Double Edge | Phase | Best |')
+        $heatmapLines.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
         foreach ($row in ($group.Group | Sort-Object SortOrder)) {
             $heatmapLines.Add(
-                ('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11} |' -f
+                ('| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11} | {12} | {13} | {14} | {15} | {16} |' -f
                     $row.CandidateName,
                     (Get-HeatCell $row.LlmScore),
                     (Get-HeatCell $row.ArtifactScore),
                     (Get-HeatCell $row.DeterministicTieBreakScore),
                     (Get-HeatCell $row.CombinedScore),
+                    (Get-HeatCell $row.NativeLoadMs),
+                    (Get-HeatCell $row.NativePyramidMs),
+                    (Get-HeatCell $row.NativeFocusMs),
+                    (Get-HeatCell $row.NativeFusionMs),
+                    (Get-HeatCell $row.NativeTrackedGpuPeakMiB),
                     (Get-HeatCell $row.DetailRankScore),
                     (Get-HeatCell $row.ContrastRankScore),
                     (Get-HeatCell $row.HaloRankScore),
@@ -699,6 +709,37 @@ function Invoke-Runner {
     }
 }
 
+function Get-RunnerTelemetryObject {
+    param([string[]]$Output)
+
+    $telemetryLine = $Output | Where-Object { $_ -like 'TELEMETRY *' } | Select-Object -Last 1
+    if ([string]::IsNullOrWhiteSpace($telemetryLine)) {
+        return $null
+    }
+
+    $json = $telemetryLine.Substring(10)
+    try {
+        return $json | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+}
+
+function Format-NativeTelemetrySummary {
+    param($Telemetry)
+
+    if ($null -eq $Telemetry -or -not $Telemetry.available) {
+        return $null
+    }
+
+    return ('load {0} | pyr {1} | focus {2} | fuse {3} | peak {4} MiB' -f
+        (Format-NullableNumber $Telemetry.loadImagesMs 'F1'),
+        (Format-NullableNumber $Telemetry.pyramidBuildMs 'F1'),
+        (Format-NullableNumber $Telemetry.focusMeasureMs 'F1'),
+        (Format-NullableNumber $Telemetry.fusionMs 'F1'),
+        (Format-NullableNumber $Telemetry.trackedGpuPeakMiB 'F2'))
+}
+
 function New-Candidate {
     param(
         [string]$Name,
@@ -865,7 +906,7 @@ function Invoke-OpenAiArtifactEvaluation {
     return $response.choices[0].message.content
 }
 
-function Parse-MergedOutputEvaluation {
+function ConvertFrom-MergedOutputEvaluation {
     param([string]$ResponseText)
 
     if ([string]::IsNullOrWhiteSpace($ResponseText)) {
@@ -913,7 +954,7 @@ function Parse-MergedOutputEvaluation {
     }
 }
 
-function Parse-ArtifactEvaluation {
+function ConvertFrom-ArtifactEvaluation {
     param([string]$ResponseText)
 
     if ([string]::IsNullOrWhiteSpace($ResponseText)) {
@@ -950,8 +991,8 @@ function Get-RunnerArguments {
         $Candidate
     )
 
-    $args = @(
-        'smoke',
+    $runnerArguments = @(
+        'benchmark',
         $InputDirectory,
         $OutputPath,
         '--max-dimension',
@@ -967,14 +1008,14 @@ function Get-RunnerArguments {
     )
 
     if ($alignBeforeStack) {
-        $args += '--align'
+        $runnerArguments += '--align'
     }
 
     if ($Candidate.Settings.UseStackOrderDepthPrior) {
-        $args += '--use-stack-order-depth-prior'
+        $runnerArguments += '--use-stack-order-depth-prior'
     }
 
-    return $args
+    return $runnerArguments
 }
 
 Write-Host "`n=== Headless Custom Tuning ===" -ForegroundColor Cyan
@@ -1053,9 +1094,11 @@ foreach ($set in $imageSets) {
         }
 
         $evaluationText = Invoke-OpenAiVisionEvaluation -ImagePath $candidateOutput
-        $evaluation = Parse-MergedOutputEvaluation -ResponseText $evaluationText
+        $evaluation = ConvertFrom-MergedOutputEvaluation -ResponseText $evaluationText
         $artifactText = Invoke-OpenAiArtifactEvaluation -ImagePath $candidateOutput
-        $artifactEvaluation = Parse-ArtifactEvaluation -ResponseText $artifactText
+        $artifactEvaluation = ConvertFrom-ArtifactEvaluation -ResponseText $artifactText
+        $nativeTelemetry = Get-RunnerTelemetryObject -Output $merge.Output
+        $nativeTelemetrySummary = Format-NativeTelemetrySummary -Telemetry $nativeTelemetry
         $deterministicMetrics = Get-DeterministicImageMetrics -ImagePath $candidateOutput
         $evaluations += [pscustomobject]@{
             CandidateName = $candidate.Name
@@ -1068,11 +1111,22 @@ foreach ($set in $imageSets) {
             Issues = $evaluation.Issues
             ArtifactScore = $artifactEvaluation.ArtifactScore
             ArtifactSummary = $artifactEvaluation.ArtifactSummary
+            NativeTelemetryAvailable = if ($null -ne $nativeTelemetry) { [bool]$nativeTelemetry.available } else { $false }
+            NativeLoadMs = if ($null -ne $nativeTelemetry) { [double]$nativeTelemetry.loadImagesMs } else { $null }
+            NativePyramidMs = if ($null -ne $nativeTelemetry) { [double]$nativeTelemetry.pyramidBuildMs } else { $null }
+            NativeFocusMs = if ($null -ne $nativeTelemetry) { [double]$nativeTelemetry.focusMeasureMs } else { $null }
+            NativeFusionMs = if ($null -ne $nativeTelemetry) { [double]$nativeTelemetry.fusionMs } else { $null }
+            NativeTrackedGpuPeakMiB = if ($null -ne $nativeTelemetry) { [double]$nativeTelemetry.trackedGpuPeakMiB } else { $null }
+            NativeTelemetrySummary = $nativeTelemetrySummary
             DeterministicMetrics = $deterministicMetrics
             OutputPath = $candidateOutput
         }
 
-        Write-Host ("  {0}: llm {1}/100 | artifacts {2}/100 | detail {3} | contrast {4} | halo {5} | seam {6} | double {7} | phase {8} | {9} ms" -f $candidate.Name, $evaluation.Score, $artifactEvaluation.ArtifactScore, $deterministicMetrics.DetailLaplacianMean, $deterministicMetrics.LocalContrastMean, $deterministicMetrics.HaloPenalty, $deterministicMetrics.SeamPatchinessPenalty, $deterministicMetrics.EdgeDoubleImageEnergy, $deterministicMetrics.LocalPhaseDisagreement, [math]::Round($stopwatch.Elapsed.TotalMilliseconds, 1)) -ForegroundColor DarkGray
+        $line = ("  {0}: llm {1}/100 | artifacts {2}/100 | detail {3} | contrast {4} | halo {5} | seam {6} | double {7} | phase {8} | {9} ms" -f $candidate.Name, $evaluation.Score, $artifactEvaluation.ArtifactScore, $deterministicMetrics.DetailLaplacianMean, $deterministicMetrics.LocalContrastMean, $deterministicMetrics.HaloPenalty, $deterministicMetrics.SeamPatchinessPenalty, $deterministicMetrics.EdgeDoubleImageEnergy, $deterministicMetrics.LocalPhaseDisagreement, [math]::Round($stopwatch.Elapsed.TotalMilliseconds, 1))
+        if ($nativeTelemetrySummary) {
+            $line += " | $nativeTelemetrySummary"
+        }
+        Write-Host $line -ForegroundColor DarkGray
     }
 
     $evaluations = Add-DeterministicTieBreakMetrics -Evaluations $evaluations
@@ -1116,6 +1170,13 @@ foreach ($set in $imageSets) {
             ArtifactSummary = $evaluation.ArtifactSummary
             DeterministicTieBreakScore = $evaluation.DeterministicTieBreakScore
             CombinedScore = $evaluation.CombinedScore
+            NativeTelemetryAvailable = $evaluation.NativeTelemetryAvailable
+            NativeLoadMs = $evaluation.NativeLoadMs
+            NativePyramidMs = $evaluation.NativePyramidMs
+            NativeFocusMs = $evaluation.NativeFocusMs
+            NativeFusionMs = $evaluation.NativeFusionMs
+            NativeTrackedGpuPeakMiB = $evaluation.NativeTrackedGpuPeakMiB
+            NativeTelemetrySummary = $evaluation.NativeTelemetrySummary
             DetailLaplacianMean = $evaluation.DeterministicMetrics.DetailLaplacianMean
             LocalContrastMean = $evaluation.DeterministicMetrics.LocalContrastMean
             HaloPenalty = $evaluation.DeterministicMetrics.HaloPenalty

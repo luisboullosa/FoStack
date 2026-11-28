@@ -21,7 +21,7 @@ static extern int FsEstimateRuntime(ref EstimateRequest request, out EstimateRes
 static extern int FsRunFocusStack(string manifestPath, StringBuilder errorBuffer, int errorBufferChars);
 
 [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
-static extern int FsBenchmarkRun(string manifestPath, StringBuilder errorBuffer, int errorBufferChars, out double elapsedMs);
+static extern int FsBenchmarkRun(string manifestPath, StringBuilder errorBuffer, int errorBufferChars, out double elapsedMs, out BenchmarkTelemetry telemetry);
 
 [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
 static extern int FsProbeAlignment(string referenceImagePath, string inputImagePath, int probeMode, StringBuilder errorBuffer, int errorBufferChars);
@@ -149,7 +149,7 @@ static int RunBenchmark(string[] args)
     if (args.Length < 3) return Error("Usage: benchmark <inputDir> <outputPath> [--align]");
     var (manifest, cleanup) = WriteManifest(args[1], args[2], args.Contains("--align"), GetMaxDimension(args), ParseCustomSettings(args));
     var errBuf = new StringBuilder(1024);
-    int rc = FsBenchmarkRun(manifest, errBuf, errBuf.Capacity, out double ms);
+    int rc = FsBenchmarkRun(manifest, errBuf, errBuf.Capacity, out double ms, out var telemetry);
     cleanup();
     if (rc != 0)
     {
@@ -163,6 +163,27 @@ static int RunBenchmark(string[] args)
     }
     var size = new FileInfo(args[2]).Length;
     Console.WriteLine($"OK  elapsed={ms:F0}ms output={args[2]} size={size / 1024}KB");
+    var telemetryPayload = new
+    {
+        available = telemetry.StageTelemetryAvailable != 0,
+        imageCount = telemetry.ImageCount,
+        pyramidLevels = telemetry.PyramidLevels,
+        resizedImageCount = telemetry.ResizedImageCount,
+        loadImagesMs = Math.Round(telemetry.LoadImagesMs, 3),
+        resizeImagesMs = Math.Round(telemetry.ResizeImagesMs, 3),
+        pyramidBuildMs = Math.Round(telemetry.PyramidBuildMs, 3),
+        focusMeasureMs = Math.Round(telemetry.FocusMeasureMs, 3),
+        fusionMs = Math.Round(telemetry.FusionMs, 3),
+        normalizeMs = Math.Round(telemetry.NormalizeMs, 3),
+        reconstructionMs = Math.Round(telemetry.ReconstructionMs, 3),
+        downloadMs = Math.Round(telemetry.DownloadMs, 3),
+        exportMs = Math.Round(telemetry.ExportMs, 3),
+        trackedGpuPeakBytes = telemetry.TrackedGpuPeakBytes,
+        trackedGpuPeakMiB = Math.Round(telemetry.TrackedGpuPeakBytes / 1048576d, 3),
+        trackedGpuBytesAtExit = telemetry.TrackedGpuBytesAtExit,
+        trackedGpuBytesAtExitMiB = Math.Round(telemetry.TrackedGpuBytesAtExit / 1048576d, 3)
+    };
+    Console.WriteLine($"TELEMETRY {JsonSerializer.Serialize(telemetryPayload)}");
     return 0;
 }
 
@@ -446,6 +467,26 @@ struct EstimateResult
 {
     public int EstimatedSeconds;
     public int ConfidencePercent;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+struct BenchmarkTelemetry
+{
+    public int StageTelemetryAvailable;
+    public int ImageCount;
+    public int PyramidLevels;
+    public int ResizedImageCount;
+    public double LoadImagesMs;
+    public double ResizeImagesMs;
+    public double PyramidBuildMs;
+    public double FocusMeasureMs;
+    public double FusionMs;
+    public double NormalizeMs;
+    public double ReconstructionMs;
+    public double DownloadMs;
+    public double ExportMs;
+    public ulong TrackedGpuPeakBytes;
+    public ulong TrackedGpuBytesAtExit;
 }
 
 sealed record CustomSettingsManifest(

@@ -210,6 +210,25 @@
 			}
 		},
 		{
+			"label": "Ensure llama.cpp server (8082)",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				".\\scripts\\Ensure-LlamaServer.ps1",
+				"-Port",
+				"8082"
+			],
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"panel": "new"
+			}
+		},
+		{
 			"label": "Test: Full Benchmark (llama.cpp)",
 			"type": "shell",
 			"command": "powershell",
@@ -227,6 +246,7 @@
 			"problemMatcher": [],
 			"group": "test",
 			"dependsOn": [
+				"Ensure llama.cpp server (8082)",
 				"Build FoStack (Custom backend)",
 				"Build FoStack (CUVI backend)"
 			],
@@ -253,7 +273,11 @@
 			],
 			"problemMatcher": [],
 			"group": "test",
-			"dependsOn": "Build FoStack (Custom backend)",
+			"dependsOn": [
+				"Ensure llama.cpp server (8082)",
+				"Build FoStack (Custom backend)"
+			],
+			"dependsOrder": "sequence",
 			"presentation": {
 				"reveal": "always",
 				"panel": "new"

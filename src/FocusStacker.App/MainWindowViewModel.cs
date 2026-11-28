@@ -48,7 +48,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private string _llamaCppDiscoverySummary = string.Empty;
     private string _llamaCppDiscoveryDetail = string.Empty;
     private string _llamaCppLaunchStatusText = "Select a local GGUF model and launch llama.cpp from Settings.";
-    private string _llamaCppBaseUrl = "http://127.0.0.1:8080/v1";
+    private string _llamaCppBaseUrl = "http://127.0.0.1:8082/v1";
     private string _llamaCppExecutablePath = string.Empty;
     private string _llamaCppModelDirectory = string.Empty;
     private string _ollamaBaseUrl = "http://localhost:11434";
@@ -88,7 +88,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         _selectedLlmModel = string.IsNullOrWhiteSpace(llmSettings.SelectedModel)
             ? (string.IsNullOrWhiteSpace(settings.OllamaModel) ? "minicpm-v" : settings.OllamaModel)
             : llmSettings.SelectedModel;
-        _llamaCppBaseUrl = string.IsNullOrWhiteSpace(llmSettings.LlamaCppBaseUrl) ? "http://127.0.0.1:8080/v1" : llmSettings.LlamaCppBaseUrl;
+        _llamaCppBaseUrl = string.IsNullOrWhiteSpace(llmSettings.LlamaCppBaseUrl) ? "http://127.0.0.1:8082/v1" : llmSettings.LlamaCppBaseUrl;
         _llamaCppExecutablePath = llmSettings.LlamaCppExecutablePath ?? string.Empty;
         _llamaCppModelDirectory = llmSettings.LlamaCppModelDirectory ?? string.Empty;
         _ollamaBaseUrl = string.IsNullOrWhiteSpace(llmSettings.OllamaBaseUrl) ? "http://localhost:11434" : llmSettings.OllamaBaseUrl;

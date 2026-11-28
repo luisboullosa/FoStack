@@ -1,21 +1,14 @@
-param()
+param(
+    [string]$CuviRoot = $env:CUVI_ROOT
+)
 
 $ErrorActionPreference = 'Stop'
 
-$cuviRootCandidates = @(
-    $env:CUVI_ROOT,
-    'D:\Development\Tools\cuvi\2.0.2.windows.x64',
-    'D:\Tools\cuvi\2.0.2.windows.x64',
-    'C:\Development\Tools\cuvi\2.0.2.windows.x64'
-) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-
-$cuviRoot = $cuviRootCandidates |
-    Where-Object { Test-Path (Join-Path $_ 'include\cuvi.h') } |
-    Select-Object -First 1
-
-if ([string]::IsNullOrWhiteSpace($cuviRoot)) {
-    throw 'CUVI SDK not found. Set CUVI_ROOT or install the SDK in a known local tools path.'
+if ([string]::IsNullOrWhiteSpace($CuviRoot) -or -not (Test-Path (Join-Path $CuviRoot 'include\cuvi.h'))) {
+    throw 'CUVI SDK not found. Set CUVI_ROOT or pass -CuviRoot pointing to your local CUVI SDK install.'
 }
+
+$cuviRoot = $CuviRoot
 
 $cuviBin = if (
     -not [string]::IsNullOrWhiteSpace($env:CUVI_PATH) -and

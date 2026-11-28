@@ -476,8 +476,14 @@ int FsProbeAlignment(const wchar_t* referenceImagePath,
 
 int FsBenchmarkRun(const wchar_t* manifestPath,
                    wchar_t* errorBuffer, int errorBufferChars,
-                   double* elapsedMs)
+                   double* elapsedMs,
+                   FsBenchmarkTelemetry* telemetry)
 {
+    if (telemetry)
+    {
+        *telemetry = {};
+    }
+
     LARGE_INTEGER freq, start, end;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);

@@ -116,9 +116,9 @@ Write-Host "`n=== Performance Benchmark ($Backend, $Runs runs per set) ===" -For
 $results = @()
 foreach ($set in $imageSets) {
     $imageCount = $set.ImageCount
-    if ($imageCount -lt 2) { Write-Host "  Skipping $($set.Name) — fewer than 2 images" -ForegroundColor DarkGray; continue }
+    if ($imageCount -lt 2) { Write-Host (("  Skipping {0} - fewer than 2 images" -f $set.Name)) -ForegroundColor DarkGray; continue }
 
-    Write-Host "`n  Set: $($set.Name) ($imageCount images)" -ForegroundColor Cyan
+    Write-Host (("`n  Set: {0} ({1} images)" -f $set.Name, $imageCount)) -ForegroundColor Cyan
     $times = @()
 
     for ($i = 1; $i -le $Runs; $i++) {
@@ -126,12 +126,14 @@ foreach ($set in $imageSets) {
         if (Test-Path $outFile) { Remove-Item $outFile }
 
         $result = Invoke-Runner (Get-RunnerArgs -BaseArguments @("benchmark", $set.FullName, $outFile))
-        if ($result.ExitCode -eq 0 -and ($result.Output -match "elapsed=(\d+)ms")) {
-            $ms = [double]$Matches[1]
+        $outputText = ($result.Output -join " ")
+        $match = [regex]::Match($outputText, 'elapsed=([\d.]+)ms')
+        if ($result.ExitCode -eq 0 -and $match.Success) {
+            $ms = [double]$match.Groups[1].Value
             $times += $ms
-            Write-Host "    Run $i`: $([math]::Round($ms))ms" -ForegroundColor DarkGray
+            Write-Host (("    Run {0}: {1}ms" -f $i, [math]::Round($ms))) -ForegroundColor DarkGray
         } else {
-            Write-Host "    Run $i`: FAILED — $($result.Output)" -ForegroundColor Red
+            Write-Host (("    Run {0}: FAILED - {1}" -f $i, $outputText)) -ForegroundColor Red
         }
     }
 

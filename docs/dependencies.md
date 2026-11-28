@@ -33,8 +33,8 @@
 Recommended Windows setup:
 
 ```powershell
-setx CUVI_ROOT "D:\Development\Tools\cuvi\2.0.2.windows.x64"
-setx CUVI_PATH "D:\Development\Tools\cuvi\2.0.2.windows.x64\bin"
+setx CUVI_ROOT "C:\path\to\cuvi-sdk"
+setx CUVI_PATH "C:\path\to\cuvi-sdk\bin"
 ```
 
 Notes:
@@ -74,7 +74,7 @@ The CUVI SDK and runtime are not redistributed by this repository.
 
 Recommended default provider for the app:
 
-- `llama.cpp` `llama-server` running with an OpenAI-compatible endpoint, typically `http://127.0.0.1:8080/v1`
+- `llama.cpp` `llama-server` running with an OpenAI-compatible endpoint, typically `http://127.0.0.1:8082/v1`
 
 If `llama.cpp` is not already installed, download or build it separately and make `llama-server` available on your `PATH`, or store its full path in the app Settings tab.
 
@@ -89,13 +89,13 @@ Typical workflow:
 Example launch shape:
 
 ```powershell
-llama-server --model D:\Models\minicpm-v.gguf --mmproj D:\Models\minicpm-v-mmproj.gguf --host 127.0.0.1 --port 8080
+llama-server --model C:\path\to\models\minicpm-v.gguf --mmproj C:\path\to\models\minicpm-v-mmproj.gguf --host 127.0.0.1 --port 8082
 ```
 
 Example FoStack provider settings:
 
 - Provider: `llama.cpp server`
-- Base URL: `http://127.0.0.1:8080/v1`
+- Base URL: `http://127.0.0.1:8082/v1`
 - Model: the model id reported by `GET /v1/models`
 
 FoStack's Settings refresh now validates the local `llama.cpp` setup by checking:

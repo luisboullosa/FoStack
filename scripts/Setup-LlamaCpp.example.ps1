@@ -1,8 +1,8 @@
 param(
     [string]$LlamaServerPath = "llama-server",
-    [string]$ModelPath = "D:\Models\minicpm-v.gguf",
-    [string]$MmprojPath = "D:\Models\minicpm-v-mmproj.gguf",
-    [int]$Port = 8080
+    [string]$ModelPath = "C:\path\to\models\minicpm-v.gguf",
+    [string]$MmprojPath = "C:\path\to\models\minicpm-v-mmproj.gguf",
+    [int]$Port = 8082
 )
 
 $ErrorActionPreference = "Stop"

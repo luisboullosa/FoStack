@@ -21,6 +21,25 @@ extern "C"
         int confidencePercent;
     };
 
+    struct FsBenchmarkTelemetry
+    {
+        int stageTelemetryAvailable;
+        int imageCount;
+        int pyramidLevels;
+        int resizedImageCount;
+        double loadImagesMs;
+        double resizeImagesMs;
+        double pyramidBuildMs;
+        double focusMeasureMs;
+        double fusionMs;
+        double normalizeMs;
+        double reconstructionMs;
+        double downloadMs;
+        double exportMs;
+        unsigned long long trackedGpuPeakBytes;
+        unsigned long long trackedGpuBytesAtExit;
+    };
+
     enum FsResultCode
     {
         FsResultSuccess = 0,
@@ -45,6 +64,7 @@ extern "C"
 
     // Benchmark wrapper: runs FsRunFocusStack and reports wall-clock milliseconds.
     FS_EXPORT int FsBenchmarkRun(const wchar_t* manifestPath,
-                                  wchar_t* errorBuffer, int errorBufferChars,
-                                  double* elapsedMs);
+                                 wchar_t* errorBuffer, int errorBufferChars,
+                                 double* elapsedMs,
+                                 FsBenchmarkTelemetry* telemetry);
 }
